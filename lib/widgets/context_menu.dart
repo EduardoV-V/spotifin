@@ -428,17 +428,35 @@ List<MenuEntry> playlistEntries(BuildContext context, PlaylistInfo p,
 bool _mobile(BuildContext c) => MediaQuery.sizeOf(c).width < 800;
 
 /// Menu de uma música que NÃO está no servidor (vinda do SoulSync).
-void showRemoteTrackMenu(BuildContext context, Offset pos, RemoteTrack t) {
+void showRemoteTrackMenu(BuildContext context, Offset pos, RemoteTrack t,
+    {ServerDownload? pending}) {
   final scope = AppScope.of(context);
   final sd = ServerDownloads.instance;
-  final cur = sd.forTrack(t);
+  final cur = pending ?? sd.forTrack(t);
   final busy = cur != null && cur.active;
   final e = <MenuEntry>[
-    MenuEntry(busy ? cur.label : 'Baixar no servidor',
+    if (pending != null)
+      MenuEntry('Remover da playlist', icon: Icons.remove_circle_outline,
+          onTap: () {
+        // Só desiste de inserir; o download no SoulSync segue se já começou.
+        sd.remove(pending);
+        _toast(context, 'Removida de "${pending.playlistName ?? 'playlist'}"');
+      }),
+    MenuEntry(
+        busy
+            ? cur.label
+            : pending != null
+                ? 'Tentar de novo'
+                : 'Baixar no servidor',
         icon: Icons.cloud_download_outlined,
         onTap: busy
             ? null
             : () {
+                if (pending != null) {
+                  sd.retry(pending);
+                  _toast(context, 'Pedido enviado de novo ao SoulSync');
+                  return;
+                }
                 sd.request(t);
                 _toast(context, 'Pedido enviado ao SoulSync');
               }),

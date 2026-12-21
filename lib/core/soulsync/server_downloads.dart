@@ -150,9 +150,13 @@ class ServerDownloads extends ChangeNotifier {
     return null;
   }
 
-  /// Faixas pendentes de uma playlist (aparecem como "baixando…" nela).
-  List<ServerDownload> pendingFor(String playlistId) =>
-      [for (final d in items) if (d.playlistId == playlistId && d.active) d];
+  /// Faixas pedidas para uma playlist que ainda não entraram nela (aparecem
+  /// apagadas no fim da playlist, inclusive as que falharam, para o usuário
+  /// tentar de novo ou desistir).
+  List<ServerDownload> pendingFor(String playlistId) => [
+        for (final d in items)
+          if (d.playlistId == playlistId && d.state != ServerDlState.done) d
+      ];
 
   int get activeCount => items.where((d) => d.active).length;
 

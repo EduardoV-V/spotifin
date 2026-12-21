@@ -17,6 +17,8 @@ import '../../widgets/smooth_scroll.dart';
 import '../../widgets/playlist_details.dart';
 import '../../widgets/track_tile.dart';
 import '../../widgets/fast_scroller.dart';
+import '../../core/soulsync/server_downloads.dart';
+import '../soulsync/remote_track_tile.dart';
 
 Widget _cover(BuildContext context, PlaylistInfo p, double size) =>
     PlaylistCover(id: p.id, size: size);
@@ -168,6 +170,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     _mobileInit = MediaQuery.sizeOf(context).width < 700;
     _scope.reload.addListener(_load);
     _scope.playlists.addListener(_onService);
+    ServerDownloads.instance.addListener(_onPending);
     _scrollCtl.addListener(() {
       final b = _scrollCtl.hasClients && _scrollCtl.offset > 300;
       if (b != _bar) setState(() => _bar = b);
@@ -182,10 +185,16 @@ class _PlaylistPageState extends State<PlaylistPage> {
         .catchError((_) => null);
   }
 
+  /// Faixas pendentes mudaram (chegou, falhou, foi removida): redesenha.
+  void _onPending() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
     _scope.reload.removeListener(_load);
     _scope.playlists.removeListener(_onService);
+    ServerDownloads.instance.removeListener(_onPending);
     _scrollCtl.dispose();
     _qCtl.dispose();
     final id = widget.info.id;
@@ -1050,7 +1059,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
                             sort: _sort,
                             asc: _asc,
                             onSort: _setSort)),
-                  if (view.isEmpty && _error == null)
+                  if (view.isEmpty &&
+                      _error == null &&
+                      ServerDownloads.instance.pendingFor(widget.info.id).isEmpty)
                     const SliverToBoxAdapter(
                       child: Padding(
                         padding: EdgeInsets.all(32),
@@ -1082,6 +1093,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                               child: tile(i)),
                           childCount: view.length),
                     ),
+                  _pendingSliver(),
                   SliverToBoxAdapter(
                       child: SizedBox(height: bottomReserve(context))),
                 ]))),
@@ -1092,6 +1104,31 @@ class _PlaylistPageState extends State<PlaylistPage> {
 }
 
 enum _Sort { custom, title, artist, album, added, duration }
+
+extension on _PlaylistPageState {
+  /// Faixas pedidas ao SoulSync para esta playlist e que ainda não chegaram
+  /// ao servidor: aparecem apagadas no fim, igual às faixas remotas da busca
+  /// e do artista. Quando chegam, entram na playlist e saem daqui.
+  Widget _pendingSliver() => Builder(
+        builder: (context) {
+          final q = _q.trim().toLowerCase();
+          final l = [
+            for (final d in ServerDownloads.instance.pendingFor(widget.info.id))
+              if (q.isEmpty ||
+                  d.track.title.toLowerCase().contains(q) ||
+                  d.track.artist.toLowerCase().contains(q))
+                d
+          ];
+          if (l.isEmpty) return const SliverToBoxAdapter();
+          return SliverList(
+            delegate: SliverChildBuilderDelegate(
+                (_, i) => RemoteTrackTile(l[i].track,
+                    key: ObjectKey(l[i]), pending: l[i]),
+                childCount: l.length),
+          );
+        },
+      );
+}
 
 class _PlayButton extends StatefulWidget {
   final bool playing;

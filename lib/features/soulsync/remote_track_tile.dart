@@ -47,7 +47,12 @@ String sized(String url, double size) {
 class RemoteTrackTile extends StatelessWidget {
   final RemoteTrack track;
   final Widget? leadingIndex;
-  const RemoteTrackTile(this.track, {super.key, this.leadingIndex});
+
+  /// Pedido específico (faixa pendente numa playlist): mostra o estado dele
+  /// e o menu ganha "Remover da playlist".
+  final ServerDownload? pending;
+  const RemoteTrackTile(this.track,
+      {super.key, this.leadingIndex, this.pending});
 
   @override
   Widget build(BuildContext context) {
@@ -55,7 +60,7 @@ class RemoteTrackTile extends StatelessWidget {
     return ListenableBuilder(
       listenable: sd,
       builder: (context, _) {
-        final d = sd.forTrack(track);
+        final d = pending ?? sd.forTrack(track);
         final active = d != null && d.active;
         final sub = d == null
             ? '${track.artist} • não está no servidor'
@@ -105,6 +110,10 @@ class RemoteTrackTile extends StatelessWidget {
                   onPressed: d?.state == ServerDlState.done
                       ? null
                       : () {
+                          if (pending != null) {
+                            sd.retry(pending!);
+                            return;
+                          }
                           sd.request(track);
                           ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
@@ -127,6 +136,6 @@ class RemoteTrackTile extends StatelessWidget {
     final pos = box == null
         ? Offset.zero
         : box.localToGlobal(box.size.centerRight(Offset.zero));
-    showRemoteTrackMenu(context, pos, track);
+    showRemoteTrackMenu(context, pos, track, pending: pending);
   }
 }
