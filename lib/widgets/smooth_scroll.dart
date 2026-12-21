@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
+import '../app/theme.dart';
+import 'fast_scroller.dart';
+
 /// Roda do mouse com um leve amortecimento (em vez de "pular").
 class _SmoothPosition extends ScrollPositionWithSingleContext {
   _SmoothPosition({
@@ -78,12 +81,18 @@ class _SmoothListViewState extends State<SmoothListView> {
     super.dispose();
   }
 
+  /// Toda lista ganha a alça de rolagem rápida (só aparece em listas longas).
   @override
-  Widget build(BuildContext context) => widget.children != null
-      ? ListView(controller: _c, padding: widget.padding, children: widget.children!)
-      : ListView.builder(
-          controller: _c,
-          padding: widget.padding,
-          itemCount: widget.itemCount,
-          itemBuilder: widget.itemBuilder!);
+  Widget build(BuildContext context) => FastScroller(
+        controller: _c,
+        bottomInset: bottomReserve(context),
+        child: widget.children != null
+            ? ListView(
+                controller: _c, padding: widget.padding, children: widget.children!)
+            : ListView.builder(
+                controller: _c,
+                padding: widget.padding,
+                itemCount: widget.itemCount,
+                itemBuilder: widget.itemBuilder!),
+      );
 }

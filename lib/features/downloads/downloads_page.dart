@@ -7,6 +7,7 @@ import '../../app/app_scope.dart';
 import '../../app/theme.dart';
 import '../../core/downloads/download_service.dart';
 import '../../core/format.dart';
+import '../../widgets/smooth_scroll.dart';
 import '../../widgets/cover.dart';
 
 class DownloadsPage extends StatefulWidget {
@@ -81,7 +82,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
           body: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 720),
-              child: ListView(children: [
+              child: SmoothListView(children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                   child: Text(

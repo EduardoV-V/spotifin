@@ -16,6 +16,7 @@ import '../../core/soulsync/soulsync.dart';
 import '../../core/soulsync/server_downloads.dart';
 import '../soulsync/remote_track_tile.dart';
 import '../../widgets/smooth_scroll.dart';
+import '../../widgets/fast_scroller.dart';
 
 String fmtPlays(int n) {
   final s = n.toString();
@@ -299,7 +300,11 @@ class _ArtistPageState extends State<ArtistPage> {
       body: LayoutBuilder(builder: (context, c) {
         final wide = c.maxWidth >= 700;
         final h = wide ? 380.0 : 340.0;
-        return CustomScrollView(controller: _scroll, slivers: [
+        return FastScroller(
+            controller: _scroll,
+            topInset: MediaQuery.paddingOf(context).top + 56,
+            bottomInset: bottomReserve(context),
+            child: CustomScrollView(controller: _scroll, slivers: [
           SliverAppBar(
             pinned: true,
             expandedHeight: h,
@@ -495,7 +500,7 @@ class _ArtistPageState extends State<ArtistPage> {
             SliverToBoxAdapter(
                 child: SizedBox(height: bottomReserve(context) + 8)),
           ],
-        ]);
+        ]));
       }),
     );
   }
@@ -742,7 +747,7 @@ class _LikedByPage extends StatelessWidget {
     final p = AppScope.of(context).player;
     return Scaffold(
       appBar: AppBar(title: Text('Músicas curtidas • $name')),
-      body: ListView.builder(
+      body: SmoothListView.builder(
         padding: EdgeInsets.only(bottom: bottomReserve(context)),
         itemCount: tracks.length,
         itemBuilder: (_, i) => TrackTile(

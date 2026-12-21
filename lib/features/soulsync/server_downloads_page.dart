@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
 import '../../core/soulsync/server_downloads.dart';
+import '../../widgets/smooth_scroll.dart';
 import 'remote_track_tile.dart';
 
 /// Pedidos de download feitos ao SoulSync e o andamento de cada um.
@@ -35,7 +36,7 @@ class ServerDownloadsPage extends StatelessWidget {
               ),
             );
           }
-          return ListView.builder(
+          return SmoothListView.builder(
             padding: EdgeInsets.only(bottom: bottomReserve(context)),
             itemCount: l.length,
             itemBuilder: (context, i) {
