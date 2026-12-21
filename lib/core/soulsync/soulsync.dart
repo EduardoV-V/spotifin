@@ -211,6 +211,20 @@ class ExternalPlaylist {
   });
 }
 
+/// Playlist monitorada: espelho no SoulSync que um "Playlist Pipeline"
+/// agendado mantém igual à origem (relê, baixa o que falta e sincroniza com
+/// o Jellyfin, mesmo com o app fechado).
+class MonitoredPlaylist {
+  final int mirrorId;
+  final String name;
+  final String source;
+  final String? serverPlaylistId;
+  final int? automationId;
+  final String? syncedAt;
+  const MonitoredPlaylist(this.mirrorId, this.name, this.source,
+      this.serverPlaylistId, this.automationId, this.syncedAt);
+}
+
 /// Cliente do SoulSync (download para o servidor, descoberta, links).
 /// Configurado em Configurações; a chave fica no armazenamento seguro.
 class SoulSync extends ChangeNotifier {
@@ -235,6 +249,7 @@ class SoulSync extends ChangeNotifier {
     _base = sp.getString(_urlPref) ?? '';
     _key = await SessionStore.readSecret(_keySecret) ?? '';
     notifyListeners();
+    unawaited(refreshMonitored());
   }
 
   /// "192.168.1.10" → "http://192.168.1.10:8008" (porta padrão do SoulSync).
@@ -299,9 +314,11 @@ class SoulSync extends ChangeNotifier {
     final h = {...headers, if (body != null) 'Content-Type': 'application/json'};
     final http.Response r;
     try {
-      r = await (method == 'GET'
-              ? _http.get(uri, headers: h)
-              : _http.post(uri, headers: h, body: jsonEncode(body ?? {})))
+      r = await (switch (method) {
+        'GET' => _http.get(uri, headers: h),
+        'DELETE' => _http.delete(uri, headers: h),
+        _ => _http.post(uri, headers: h, body: jsonEncode(body ?? {})),
+      })
           .timeout(timeout);
     } catch (e) {
       throw SoulSyncException('SoulSync inacessível: $e');
@@ -582,7 +599,10 @@ class SoulSync extends ChangeNotifier {
         : '${j['artist'] ?? j['artist_name'] ?? ''}';
     final alb = j['album'];
     final album = alb is Map ? '${alb['name'] ?? ''}' : '${alb ?? j['album_name'] ?? ''}';
-    String? img = (j['album_cover_url'] ?? j['image_url'] ?? j['thumbnail']) as String?;
+    String? img = [j['album_cover_url'], j['image_url'], j['thumbnail']]
+        .whereType<String>()
+        .where((u) => u.isNotEmpty)
+        .firstOrNull;
     if (img == null && alb is Map && alb['images'] is List) {
       final l = alb['images'] as List;
       if (l.isNotEmpty && l.first is Map) img = (l.first as Map)['url'] as String?;
@@ -613,6 +633,159 @@ class SoulSync extends ChangeNotifier {
       }
     }
     return null;
+  }
+
+  // ── Playlists monitoradas ─────────────────────────────────────────────
+
+  static const monitorHours = 12;
+  static const _autoPrefix = 'Spotifin: monitorar ';
+  var _monitored = <MonitoredPlaylist>[];
+
+  /// Espelhos com pipeline agendado (carregado por [refreshMonitored]).
+  List<MonitoredPlaylist> get monitored => _monitored;
+
+  /// A playlist monitorada que corresponde à playlist [jellyfinId].
+  MonitoredPlaylist? monitoredFor(String jellyfinId) {
+    for (final m in _monitored) {
+      if (m.serverPlaylistId == jellyfinId) return m;
+    }
+    return null;
+  }
+
+  Future<void> refreshMonitored() async {
+    if (!configured) return;
+    try {
+      final mirrors = await _call('GET', '/api/mirrored-playlists');
+      final autos = await _call('GET', '/api/automations');
+      final byMirror = <int, int>{};
+      for (final a in (autos is List ? autos : (autos as Map)['automations'] as List? ?? const [])) {
+        if (a is! Map || a['action_type'] != 'playlist_pipeline') continue;
+        var cfg = a['action_config'];
+        if (cfg is String) cfg = jsonDecode(cfg);
+        final pid = (cfg is Map) ? cfg['playlist_id'] : null;
+        final id = int.tryParse('$pid');
+        if (id != null) byMirror[id] = (a['id'] as num).toInt();
+      }
+      _monitored = [
+        for (final m in (mirrors is List ? mirrors : const []))
+          if (m is Map && byMirror.containsKey((m['id'] as num?)?.toInt()))
+            MonitoredPlaylist(
+              (m['id'] as num).toInt(),
+              '${m['display_name'] ?? m['name'] ?? ''}',
+              '${m['source'] ?? ''}',
+              m['server_playlist_id'] as String?,
+              byMirror[(m['id'] as num).toInt()],
+              m['server_linked_at'] as String?,
+            )
+      ];
+      notifyListeners();
+    } catch (e) {
+      AppLog.info('soulsync: monitoradas indisponíveis: $e');
+    }
+  }
+
+  /// Espelha a playlist no SoulSync e agenda o pipeline completo (relê a
+  /// origem, identifica, sincroniza com o Jellyfin e baixa o que falta), já
+  /// rodando uma vez agora. A playlist aparece no Jellyfin do usuário pelo
+  /// login que o SoulSync usa.
+  Future<void> monitor(ExternalPlaylist pl, String name) async {
+    final r = await _map('POST', '/api/mirror-playlist', {
+      'source': pl.source,
+      'source_playlist_id': pl.sourceId,
+      'name': name,
+      'description': pl.url,
+      if (pl.image != null) 'image_url': pl.image,
+      'tracks': [
+        for (final t in pl.tracks)
+          {
+            'track_name': t.title,
+            'artist_name': t.artist,
+            'album_name': t.album,
+            'duration_ms': t.duration?.inMilliseconds ?? 0,
+            'source_track_id': t.id,
+            if (t.image != null) 'image_url': t.image,
+          }
+      ],
+    }, const Duration(seconds: 60));
+    final mirrorId = (r['playlist_id'] as num?)?.toInt();
+    if (mirrorId == null) throw SoulSyncException('O SoulSync não criou o espelho.');
+    final a = await _map('POST', '/api/automations', {
+      'name': '$_autoPrefix$name',
+      'trigger_type': 'schedule',
+      'trigger_config': {'interval': monitorHours, 'unit': 'hours'},
+      'action_type': 'playlist_pipeline',
+      // reconcile: a playlist do Jellyfin segue a origem sem ser recriada
+      // (o id dela não muda).
+      'action_config': {'playlist_id': mirrorId, 'sync_mode': 'reconcile'},
+      'then_actions': [],
+      'group_name': 'Spotifin',
+    }, const Duration(seconds: 30));
+    final autoId = (a['id'] as num?)?.toInt();
+    if (autoId != null) {
+      await _call('POST', '/api/automations/$autoId/run', body: const {});
+    }
+    AppLog.info('soulsync: monitorando "$name" (espelho $mirrorId)');
+    await refreshMonitored();
+  }
+
+  final _lastSync = <int, DateTime>{};
+
+  /// Roda agora o pipeline da playlist (relê a origem, baixa o que falta e
+  /// põe no Jellyfin o que já chegou). No máximo uma vez a cada 5 min, a não
+  /// ser que [force].
+  Future<bool> syncNow(MonitoredPlaylist m, {bool force = false}) async {
+    final id = m.automationId;
+    if (id == null) return false;
+    final last = _lastSync[m.mirrorId];
+    if (!force && last != null && DateTime.now().difference(last).inMinutes < 5) {
+      return false;
+    }
+    _lastSync[m.mirrorId] = DateTime.now();
+    await _call('POST', '/api/automations/$id/run', body: const {});
+    AppLog.info('soulsync: sincronizando "${m.name}"');
+    return true;
+  }
+
+  /// Faixas do espelho (a origem como o SoulSync a viu na última leitura).
+  Future<List<RemoteTrack>> mirrorTracks(int mirrorId) async {
+    final d = await _map('GET', '/api/mirrored-playlists/$mirrorId', null,
+        const Duration(seconds: 30));
+    final out = <RemoteTrack>[];
+    for (final t in ((d['tracks'] as List?) ?? const [])) {
+      if (t is! Map) continue;
+      final j = t.cast<String, dynamic>();
+      var r = externalTrack(j);
+      // A capa vem dentro do que o SoulSync identificou.
+      if (r.image == null && j['extra_data'] is String) {
+        try {
+          final x = jsonDecode(j['extra_data'] as String);
+          final img = (x is Map && x['matched_data'] is Map)
+              ? (x['matched_data'] as Map)['image_url'] as String?
+              : null;
+          if (img != null && img.isNotEmpty) {
+            r = RemoteTrack(
+                id: r.id,
+                title: r.title,
+                artist: r.artist,
+                album: r.album,
+                duration: r.duration,
+                image: img);
+          }
+        } catch (_) {}
+      }
+      if (r.title.isNotEmpty) out.add(r);
+    }
+    return out;
+  }
+
+  /// Para de monitorar: tira o agendamento e o espelho do SoulSync. A
+  /// playlist no Jellyfin continua como está.
+  Future<void> stopMonitoring(MonitoredPlaylist m) async {
+    if (m.automationId != null) {
+      await _call('DELETE', '/api/automations/${m.automationId}');
+    }
+    await _call('DELETE', '/api/mirrored-playlists/${m.mirrorId}');
+    await refreshMonitored();
   }
 
   static bool looksLikeLink(String s) => RegExp(

@@ -51,8 +51,12 @@ class RemoteTrackTile extends StatelessWidget {
   /// Pedido específico (faixa pendente numa playlist): mostra o estado dele
   /// e o menu ganha "Remover da playlist".
   final ServerDownload? pending;
+
+  /// Estado vindo de outro lugar (ex.: playlist monitorada: o próprio
+  /// SoulSync está trazendo). Substitui o botão de baixar.
+  final String? note;
   const RemoteTrackTile(this.track,
-      {super.key, this.leadingIndex, this.pending});
+      {super.key, this.leadingIndex, this.pending, this.note});
 
   @override
   Widget build(BuildContext context) {
@@ -62,9 +66,11 @@ class RemoteTrackTile extends StatelessWidget {
       builder: (context, _) {
         final d = pending ?? sd.forTrack(track);
         final active = d != null && d.active;
-        final sub = d == null
-            ? '${track.artist} • não está no servidor'
-            : '${track.artist} • ${d.label}';
+        final sub = note != null
+            ? '${track.artist} • $note'
+            : d == null
+                ? '${track.artist} • não está no servidor'
+                : '${track.artist} • ${d.label}';
         return InkWell(
           onTap: () => _menu(context),
           onLongPress: () => _menu(context),
@@ -91,7 +97,12 @@ class RemoteTrackTile extends StatelessWidget {
                               : AppColors.textSecondary)),
                 ]),
               ),
-              if (active)
+              if (note != null)
+                const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Icon(Icons.sync, size: 20, color: AppColors.textSecondary),
+                )
+              else if (active)
                 const Padding(
                   padding: EdgeInsets.all(12),
                   child: SizedBox(

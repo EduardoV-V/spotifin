@@ -19,6 +19,7 @@ import '../create/create_sheet.dart';
 import '../home/home_page.dart';
 import '../playlists/playlists_page.dart';
 import '../search/desktop_search.dart';
+import '../../core/soulsync/soulsync.dart';
 import '../settings/settings_page.dart';
 
 class _E {
@@ -53,6 +54,9 @@ class _LibraryPageState extends State<LibraryPage> {
     if (_init) return;
     _init = true;
     _scope = AppScope.of(context);
+    // "monitorada" no subtítulo das playlists que o SoulSync acompanha.
+    SoulSync.instance.addListener(_onSoulSync);
+    SoulSync.instance.refreshMonitored();
     _albums = _scope.client.albumsCache ?? const [];
     _artists = _scope.client.artistsCache ?? const [];
     _scope.client.libraryAlbums().then((v) {
@@ -63,12 +67,30 @@ class _LibraryPageState extends State<LibraryPage> {
     }).catchError((_) {});
   }
 
+  void _onSoulSync() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    SoulSync.instance.removeListener(_onSoulSync);
+    super.dispose();
+  }
+
   List<_E> _items() {
     final user = _scope.client.session?.username ?? '';
     final pls = _scope.playlists.playlists;
     final liked = _E('liked', 'liked', 'Músicas curtidas', 'Playlist • $user');
     final plEs = [
-      for (final p in pls) _E('playlist', p.id, p.name, 'Playlist • $user', p)
+      for (final p in pls)
+        _E(
+            'playlist',
+            p.id,
+            p.name,
+            SoulSync.instance.monitoredFor(p.id) != null
+                ? 'Playlist • monitorada'
+                : 'Playlist • $user',
+            p)
     ];
     final alEs = [for (final a in _albums) _E('album', a.id, a.name, 'Álbum • ${a.sub}')];
     final arEs = [for (final a in _artists) _E('artist', a.id, a.name, 'Artista')];

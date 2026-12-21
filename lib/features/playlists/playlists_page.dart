@@ -18,6 +18,8 @@ import '../../widgets/playlist_details.dart';
 import '../../widgets/track_tile.dart';
 import '../../widgets/fast_scroller.dart';
 import '../../core/soulsync/server_downloads.dart';
+import '../../core/soulsync/soulsync.dart';
+import '../../core/soulsync/playlist_import.dart';
 import '../soulsync/remote_track_tile.dart';
 
 Widget _cover(BuildContext context, PlaylistInfo p, double size) =>
@@ -171,6 +173,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
     _scope.reload.addListener(_load);
     _scope.playlists.addListener(_onService);
     ServerDownloads.instance.addListener(_onPending);
+    SoulSync.instance.addListener(_onSoulSync);
+    SoulSync.instance.refreshMonitored();
     _scrollCtl.addListener(() {
       final b = _scrollCtl.hasClients && _scrollCtl.offset > 300;
       if (b != _bar) setState(() => _bar = b);
@@ -190,11 +194,54 @@ class _PlaylistPageState extends State<PlaylistPage> {
     if (mounted) setState(() {});
   }
 
+  /// Faixas da origem de uma playlist monitorada (espelho do SoulSync).
+  List<RemoteTrack>? _mirror;
+  int? _mirrorOf;
+
+  void _onSoulSync() {
+    final m = SoulSync.instance.monitoredFor(widget.info.id);
+    if (m == null) {
+      if (_mirror != null && mounted) setState(() => _mirror = null);
+      return;
+    }
+    if (mounted) setState(() {});
+    if (_mirrorOf == m.mirrorId && _mirror != null) return;
+    _mirrorOf = m.mirrorId;
+    SoulSync.instance.mirrorTracks(m.mirrorId).then((l) {
+      if (!mounted) return;
+      setState(() => _mirror = l);
+      _syncIfArrived(m);
+    }).catchError((_) {});
+  }
+
+  /// Faixas da origem que já chegaram ao servidor mas ainda não entraram na
+  /// playlist: pede ao SoulSync para sincronizar agora (em vez de esperar o
+  /// agendamento) e recarrega depois.
+  Future<void> _syncIfArrived(MonitoredPlaylist m) async {
+    final waiting = [
+      for (final r in _mirror ?? const <RemoteTrack>[])
+        if (TrackMatcher.find(r, _tracks) == null) r
+    ];
+    if (waiting.isEmpty) return;
+    try {
+      final rows = await matchWithLibrary(_scope.client, waiting);
+      if (!rows.any((r) => r.onServer)) return;
+      if (await SoulSync.instance.syncNow(m)) {
+        for (final s in const [15, 45]) {
+          Future.delayed(Duration(seconds: s), () {
+            if (mounted) _load();
+          });
+        }
+      }
+    } catch (_) {}
+  }
+
   @override
   void dispose() {
     _scope.reload.removeListener(_load);
     _scope.playlists.removeListener(_onService);
     ServerDownloads.instance.removeListener(_onPending);
+    SoulSync.instance.removeListener(_onSoulSync);
     _scrollCtl.dispose();
     _qCtl.dispose();
     final id = widget.info.id;
@@ -413,6 +460,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
               style: const TextStyle(
                   fontSize: 12.5, color: AppColors.textSecondary)),
         ]),
+        _monitorRow(),
       ]),
     );
   }
@@ -912,6 +960,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
           ],
           const SizedBox(height: 14),
           meta,
+          _monitorRow(),
         ]);
     return Padding(
       padding: EdgeInsets.fromLTRB(wide ? 24 : 16, wide ? 24 : 0, 24, 24),
@@ -1061,6 +1110,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                             onSort: _setSort)),
                   if (view.isEmpty &&
                       _error == null &&
+                      (_mirror ?? const []).isEmpty &&
                       ServerDownloads.instance.pendingFor(widget.info.id).isEmpty)
                     const SliverToBoxAdapter(
                       child: Padding(
@@ -1106,6 +1156,74 @@ class _PlaylistPageState extends State<PlaylistPage> {
 enum _Sort { custom, title, artist, album, added, duration }
 
 extension on _PlaylistPageState {
+  /// "Monitorada pelo SoulSync": o pipeline dele mantém esta playlist igual
+  /// à origem. Tocar oferece parar (a playlist fica como está).
+  Widget _monitorRow() {
+    final m = SoulSync.instance.monitoredFor(widget.info.id);
+    if (m == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(6),
+        onTap: () => _confirmStopMonitoring(m),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.sync, size: 15, color: AppColors.accent),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+                'Monitorada pelo SoulSync • confere a cada '
+                '${SoulSync.monitorHours} h',
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12.5, color: AppColors.accent)),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _confirmStopMonitoring(MonitoredPlaylist m) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final act = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Monitorada pelo SoulSync'),
+        content: Text('O SoulSync confere a origem de "${m.name}" a cada '
+            '${SoulSync.monitorHours} h, baixa o que for novo e atualiza a '
+            'playlist. Parar de monitorar mantém a playlist como está.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, 'stop'),
+              child: const Text('Parar de monitorar')),
+          TextButton(
+              onPressed: () => Navigator.pop(c, 'sync'),
+              child: const Text('Sincronizar agora')),
+        ],
+      ),
+    );
+    if (act == 'sync') {
+      try {
+        await SoulSync.instance.syncNow(m, force: true);
+        messenger.showSnackBar(const SnackBar(
+            content: Text('Sincronizando; as novidades entram em instantes')));
+        for (final s in const [15, 45]) {
+          Future.delayed(Duration(seconds: s), () {
+            if (mounted) _load();
+          });
+        }
+      } catch (e) {
+        messenger.showSnackBar(SnackBar(content: Text('Falhou: $e')));
+      }
+      return;
+    }
+    if (act != 'stop') return;
+    try {
+      await SoulSync.instance.stopMonitoring(m);
+      messenger.showSnackBar(const SnackBar(content: Text('Não é mais monitorada')));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Falhou: $e')));
+    }
+  }
+
   /// Faixas pedidas ao SoulSync para esta playlist e que ainda não chegaram
   /// ao servidor: aparecem apagadas no fim, igual às faixas remotas da busca
   /// e do artista. Quando chegam, entram na playlist e saem daqui.
@@ -1119,12 +1237,27 @@ extension on _PlaylistPageState {
                   d.track.artist.toLowerCase().contains(q))
                 d
           ];
-          if (l.isEmpty) return const SliverToBoxAdapter();
+          // Monitorada: o que a origem tem e ainda não entrou na playlist
+          // (o pipeline do SoulSync está trazendo).
+          final waiting = [
+            for (final r in _mirror ?? const <RemoteTrack>[])
+              if (TrackMatcher.find(r, _tracks) == null &&
+                  !l.any((d) => TrackMatcher.key(d.track) == TrackMatcher.key(r)) &&
+                  (q.isEmpty ||
+                      r.title.toLowerCase().contains(q) ||
+                      r.artist.toLowerCase().contains(q)))
+                r
+          ];
+          if (l.isEmpty && waiting.isEmpty) return const SliverToBoxAdapter();
           return SliverList(
             delegate: SliverChildBuilderDelegate(
-                (_, i) => RemoteTrackTile(l[i].track,
-                    key: ObjectKey(l[i]), pending: l[i]),
-                childCount: l.length),
+                (_, i) => i < l.length
+                    ? RemoteTrackTile(l[i].track,
+                        key: ObjectKey(l[i]), pending: l[i])
+                    : RemoteTrackTile(waiting[i - l.length],
+                        key: ValueKey('mirror#${i - l.length}'),
+                        note: 'o SoulSync está trazendo'),
+                childCount: l.length + waiting.length),
           );
         },
       );
