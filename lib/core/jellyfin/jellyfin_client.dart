@@ -759,9 +759,19 @@ class JellyfinClient {
     if (_genres != null) return _genres!;
     final l = await _items('/MusicGenres', {'sortBy': 'SortName', 'fields': ''});
     return _genres = [
-      for (final e in l) (e as Map<String, dynamic>)['Name'] as String
+      for (final e in l)
+        if ((e as Map<String, dynamic>)['Name'] case final String n
+            when readableGenre(n))
+          n
     ];
   }
+
+  /// Alguns arquivos trazem lixo binário na tag de gênero e o Jellyfin o
+  /// expõe como nome ("\x10\x10ýý..."). Nome com caractere de controle ou de
+  /// substituição não é gênero de verdade.
+  static bool readableGenre(String name) =>
+      name.trim().isNotEmpty &&
+      !RegExp(r'[\x00-\x1F\x7F\uFFFD]').hasMatch(name);
 
   Future<List<Track>> instantMix(String id, {int limit = 100}) async {
     final items = await _items('/Items/$id/InstantMix', {'limit': '$limit'});
