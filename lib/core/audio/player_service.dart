@@ -323,8 +323,19 @@ class PlayerService extends ChangeNotifier {
 
   Future<void> _playCurrentInner(
       {Duration? start, bool autoplay = true}) async {
-    final t = _cur;
+    var t = _cur;
     if (t == null) return;
+    // Sem servidor, faixa não baixada é pulada (ex.: playlist marcada como
+    // baixada com algumas faixas ainda faltando): segue para a próxima
+    // baixada da fila em vez de parar com erro.
+    if (_offline && localPathResolver?.call(t.id) == null) {
+      final p = _nextLocalPos();
+      if (p != null) {
+        _pos = p;
+        t = _cur!;
+        start = null;
+      }
+    }
     _wantPlay = autoplay;
     _lastPos = start ?? Duration.zero;
     final id = ++_loadId;
@@ -339,7 +350,7 @@ class PlayerService extends ChangeNotifier {
     _concat = null;
     _cIdx = 0;
     _cIds = [t.id];
-    if (local == null && _client.offlineForced) {
+    if (local == null && _offline) {
       _loaded = false;
       _playerError = 'Sem conexão: baixe a faixa para ouvir offline.';
       try {
@@ -389,10 +400,27 @@ class PlayerService extends ChangeNotifier {
     }
   }
 
+  /// Sem como tocar do servidor: modo offline ou servidor inalcançável.
+  bool get _offline => _client.offlineForced || !_client.serverReachable;
+
+  /// Próxima posição da fila com faixa baixada (dá a volta com "repetir
+  /// tudo"); null se não houver nenhuma.
+  int? _nextLocalPos() {
+    final n = _order.length;
+    final wrap = _repeat == QueueRepeat.all;
+    for (var k = 1; k < n; k++) {
+      final p = _pos + k;
+      if (p >= n && !wrap) return null;
+      final q = p % n;
+      if (localPathResolver?.call(_queue[_order[q]].id) != null) return q;
+    }
+    return null;
+  }
+
   AudioSource? _sourceFor(Track t) {
     final local = localPathResolver?.call(t.id);
     if (local != null) return AudioSource.uri(Uri.file(local));
-    if (_client.offlineForced) return null;
+    if (_offline) return null;
     final uri = _useTranscoded
         ? _client.transcodedStreamUri(t.id, bitrate: _kbps * 1000)
         : _client.originalStreamUri(t.id);
