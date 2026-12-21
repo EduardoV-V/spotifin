@@ -96,6 +96,7 @@ class ServerDownloads extends ChangeNotifier {
   Timer? _timer;
   bool _ticking = false;
   DateTime _lastScan = DateTime(0);
+  String? _lastScanResult = '';
 
   SoulSync get _ss => SoulSync.instance;
 
@@ -199,6 +200,9 @@ class ServerDownloads extends ChangeNotifier {
   Future<void> _step(ServerDownload d) async {
     final before = d.state;
     if (d.state == ServerDlState.importing) {
+      // Repete o pedido de varredura (limitado a 1 a cada 2 min) até a faixa
+      // aparecer: um scan que começou antes do arquivo chegar não a vê.
+      await _maybeScan();
       await _findInLibrary(d);
     } else if (d.requestId != null) {
       try {
@@ -239,7 +243,13 @@ class ServerDownloads extends ChangeNotifier {
   Future<void> _maybeScan() async {
     if (DateTime.now().difference(_lastScan).inMinutes < 2) return;
     _lastScan = DateTime.now();
-    await _client.refreshLibrary();
+    final r = await _client.refreshLibrary();
+    if (r != _lastScanResult) {
+      _lastScanResult = r;
+      AppLog.info(r == null
+          ? 'jellyfin: varredura da biblioteca pedida'
+          : 'jellyfin: varredura recusada ($r)');
+    }
   }
 
   Future<void> _findInLibrary(ServerDownload d) async {

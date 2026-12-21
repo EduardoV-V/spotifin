@@ -899,7 +899,9 @@ class JellyfinClient {
   /// Pede ao Jellyfin para reescanear as bibliotecas (para achar arquivos
   /// que o SoulSync acabou de baixar). Exige admin: tenta a sessão e depois
   /// a chave de API das configurações. Devolve false se não teve permissão.
-  Future<bool> refreshLibrary() async {
+  /// Pede ao Jellyfin para varrer as bibliotecas. Exige administrador (ou a
+  /// chave de API das configurações). Devolve null se aceito, ou o motivo.
+  Future<String?> refreshLibrary() async {
     final s = _requireSession();
     final uri = Uri.parse('${s.serverUrl}/Library/Refresh');
     try {
@@ -910,14 +912,18 @@ class JellyfinClient {
         final key = (await SharedPreferences.getInstance())
             .getString(apiKeyPref)
             ?.trim();
-        if (key == null || key.isEmpty) return false;
+        if (key == null || key.isEmpty) {
+          return 'HTTP ${res.statusCode}: o usuário não é administrador e não há chave de API do Jellyfin';
+        }
         res = await _http
             .post(uri, headers: {'Authorization': _authHeader(s.deviceId, key)})
             .timeout(const Duration(seconds: 15));
       }
-      return res.statusCode >= 200 && res.statusCode < 300;
-    } catch (_) {
-      return false;
+      return res.statusCode >= 200 && res.statusCode < 300
+          ? null
+          : 'HTTP ${res.statusCode}';
+    } catch (e) {
+      return '$e';
     }
   }
 
