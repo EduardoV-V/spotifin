@@ -72,7 +72,16 @@ class _AppShellState extends State<AppShell> {
     final mq = MediaQuery.of(context);
     const reserve = 150.0; // mini player + barra inferior
     final theme = Theme.of(context);
-    return PopScope(
+    // O SnackBar é desenhado no Scaffold de fora (não no Navigator interno):
+    // o tema precisa estar aqui para ele flutuar acima do mini player e da
+    // barra inferior. Deslizar para baixo o descarta.
+    final snack = SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        dismissDirection: DismissDirection.down,
+        insetPadding: EdgeInsets.fromLTRB(12, 0, 12, reserve + 8));
+    return Theme(
+      data: theme.copyWith(snackBarTheme: snack),
+      child: PopScope(
       canPop: false,
       onPopInvoked: (didPop) {
         if (didPop) return;
@@ -97,10 +106,7 @@ class _AppShellState extends State<AppShell> {
                 value: mq.viewInsets.bottom,
                 child: Theme(
                 data: theme.copyWith(
-                    snackBarTheme: SnackBarThemeData(
-                        behavior: SnackBarBehavior.floating,
-                        insetPadding: EdgeInsets.fromLTRB(
-                            12, 0, 12, reserve + mq.padding.bottom))),
+                    snackBarTheme: snack),
                 child: Navigator(
                   key: _nav,
                   onGenerateRoute: (_) => MaterialPageRoute(
@@ -160,7 +166,7 @@ class _AppShellState extends State<AppShell> {
           ),
         ]),
       ),
-    );
+    ));
   }
 
   @override

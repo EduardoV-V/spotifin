@@ -728,7 +728,7 @@ class JellyfinClient {
     }
   }
 
-  Future<void> putPlaylistTracks(String id, List<Track> l) => MetaCache.put(
+  Future<void> putPlaylistTracks(String id, List<Track> l) async => MetaCache.put(
       'pltracks_${session?.userId}_$id', l.map((t) => t.toJson()).toList());
 
   Future<String> createPlaylist(String name, List<String> ids) async {
@@ -743,14 +743,14 @@ class JellyfinClient {
     return json['Id'] as String;
   }
 
-  Future<void> addToPlaylist(String id, List<String> ids) =>
+  Future<void> addToPlaylist(String id, List<String> ids) async =>
       _send('POST', '/Playlists/$id/Items', query: {'ids': ids.join(',')});
 
-  Future<void> removeFromPlaylist(String id, List<String> entryIds) => _send(
+  Future<void> removeFromPlaylist(String id, List<String> entryIds) async => _send(
       'DELETE', '/Playlists/$id/Items',
       query: {'entryIds': entryIds.join(',')});
 
-  Future<void> movePlaylistItem(String id, String entryId, int index) =>
+  Future<void> movePlaylistItem(String id, String entryId, int index) async =>
       _send('POST', '/Playlists/$id/Items/$entryId/Move/$index');
 
   List<String>? _genres;
@@ -949,10 +949,10 @@ class JellyfinClient {
     return items.map((e) => Track.fromJson(e as Map<String, dynamic>)).toList();
   }
 
-  Future<void> renamePlaylist(String id, String name) =>
+  Future<void> renamePlaylist(String id, String name) async =>
       _send('POST', '/Playlists/$id', body: {'Name': name});
 
-  Future<void> deletePlaylist(String id) => _send('DELETE', '/Items/$id');
+  Future<void> deletePlaylist(String id) async => _send('DELETE', '/Items/$id');
 
   static const _prefsPath = '/DisplayPreferences/spotifin';
 
@@ -994,7 +994,7 @@ class JellyfinClient {
     return list.whereType<Map<String, dynamic>>().toList();
   }
 
-  Future<void> postCapabilities() => _send('POST', '/Sessions/Capabilities/Full',
+  Future<void> postCapabilities() async => _send('POST', '/Sessions/Capabilities/Full',
       body: {
         'PlayableMediaTypes': ['Audio'],
         'SupportedCommands': <String>[],
@@ -1002,7 +1002,7 @@ class JellyfinClient {
         'SupportsPersistentIdentifier': true,
       });
 
-  Future<void> sendPlay(String sessionId, List<String> ids, int startMs) =>
+  Future<void> sendPlay(String sessionId, List<String> ids, int startMs) async =>
       _send('POST', '/Sessions/$sessionId/Playing', query: {
         'playCommand': 'PlayNow',
         'itemIds': ids.join(','),
@@ -1010,7 +1010,7 @@ class JellyfinClient {
         'startPositionTicks': '${startMs * 10000}',
       });
 
-  Future<void> sendPlaystate(String sessionId, String command) =>
+  Future<void> sendPlaystate(String sessionId, String command) async =>
       _send('POST', '/Sessions/$sessionId/Playing/$command');
 
   Future<List<Track>> tracksByIds(List<String> ids) async {
