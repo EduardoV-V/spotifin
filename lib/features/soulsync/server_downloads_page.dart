@@ -52,7 +52,12 @@ class ServerDownloadsPage extends StatelessWidget {
                       maxLines: 1, overflow: TextOverflow.ellipsis),
                   subtitle: Text('${d.track.artist} • ${d.label}',
                       maxLines: 2, overflow: TextOverflow.ellipsis),
-                  trailing: d.active
+                  trailing: d.active && d.error != null
+                      ? IconButton(
+                          tooltip: 'Tentar agora',
+                          icon: const Icon(Icons.refresh),
+                          onPressed: () => sd.retryNow(d))
+                      : d.active
                       ? const SizedBox(
                           width: 20,
                           height: 20,

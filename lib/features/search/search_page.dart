@@ -385,7 +385,7 @@ class _MobileSearchPageState extends State<MobileSearchPage> {
         final missing = [
           for (final t in tracks)
             if (TrackMatcher.find(t, local) == null &&
-                seen.add('${TrackMatcher.title(t.title)}|${TrackMatcher.artist(t.artist)}'))
+                seen.add(TrackMatcher.key(t)))
               t
         ];
         // Artista do catálogo só se o nome bate e ele não está no servidor.

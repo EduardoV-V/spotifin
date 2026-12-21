@@ -37,8 +37,9 @@ class ServerDownload {
 
   String get label => switch (state) {
         ServerDlState.requesting => 'Enviando pedido…',
-        ServerDlState.searching =>
-          error == null ? 'Na fila do SoulSync…' : 'Tentando de novo: $error',
+        ServerDlState.searching => error == null
+            ? 'Na fila do SoulSync…'
+            : 'Tentando de novo: ${shortReason(error!)}',
         ServerDlState.downloading => 'Baixando no servidor…',
         ServerDlState.importing => 'Na biblioteca; aguardando o Jellyfin…',
         ServerDlState.done => playlistName == null
@@ -74,6 +75,20 @@ class ServerDownload {
     if (done != null) d.doneAt = DateTime.fromMillisecondsSinceEpoch(done);
     return d;
   }
+}
+
+/// Motivo de falha do SoulSync em poucas palavras.
+String shortReason(String r) {
+  final l = r.toLowerCase();
+  if (l.contains('duration mismatch') || l.contains('truncated')) {
+    return 'o arquivo encontrado estava incompleto (duração errada)';
+  }
+  if (l.contains('quarantin')) return 'o arquivo encontrado foi descartado';
+  if (l.contains('no sources') || l.contains('no match') || l.contains('not found')) {
+    return 'nenhuma fonte encontrada no Soulseek';
+  }
+  final cut = r.indexOf(RegExp(r'[(.]'));
+  return cut > 0 ? r.substring(0, cut).trim() : r;
 }
 
 /// Fila de downloads no servidor. Otimista: o item aparece na hora.
@@ -128,8 +143,7 @@ class ServerDownloads extends ChangeNotifier {
   /// Estado da faixa, se ela já foi pedida (para mostrar na lista).
   ServerDownload? forTrack(RemoteTrack t) {
     for (final d in items.reversed) {
-      if (TrackMatcher.title(d.track.title) == TrackMatcher.title(t.title) &&
-          TrackMatcher.artist(d.track.artist) == TrackMatcher.artist(t.artist)) {
+      if (TrackMatcher.key(d.track) == TrackMatcher.key(t)) {
         return d;
       }
     }
@@ -162,6 +176,18 @@ class ServerDownloads extends ChangeNotifier {
       onNotice?.call('Não foi possível pedir "${t.title}": $e');
     }
     _changed();
+    _schedule();
+  }
+
+  /// Já está na wishlist e falhou uma vez: pede ao SoulSync para tentar agora.
+  Future<void> retryNow(ServerDownload d) async {
+    d.error = null;
+    _changed();
+    try {
+      d.requestId = await _ss.startWishlist([d.track.id]) ? 'started' : 'wishlist';
+    } catch (e) {
+      onNotice?.call('Não foi possível pedir de novo: $e');
+    }
     _schedule();
   }
 
@@ -296,7 +322,7 @@ class ServerDownloads extends ChangeNotifier {
   Future<void> _findInLibrary(ServerDownload d) async {
     Track? hit;
     try {
-      final l = await _client.searchTracks(d.track.title, limit: 40);
+      final l = await _client.searchTracks(TrackMatcher.bare(d.track.title), limit: 60);
       hit = TrackMatcher.find(d.track, l);
     } catch (_) {}
     if (hit == null) {

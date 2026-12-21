@@ -2,12 +2,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:spotifin/core/jellyfin/models.dart';
 import 'package:spotifin/core/soulsync/soulsync.dart';
 
-Track _t(String title, String artist) => Track.fromJson({
+Track _t(String title, String artist, [String album = 'x']) => Track.fromJson({
       'Id': title,
       'Name': title,
       'AlbumArtist': artist,
       'Artists': [artist],
-      'Album': 'x',
+      'Album': album,
     });
 
 void main() {
@@ -28,6 +28,20 @@ void main() {
     expect(TrackMatcher.same(c, _t('Ainda e Cedo', 'Legiao Urbana')), isTrue);
     expect(TrackMatcher.same(b, _t('Yesterday', 'The Beatles')), isFalse);
     expect(TrackMatcher.same(b, _t('Blackbird', 'Alter Bridge')), isFalse);
+  });
+
+  test('versões ao vivo/acústicas não se confundem com a de estúdio', () {
+    const u = RemoteTrack(
+        id: '1', title: 'Black (Live MTV Unplugged)', artist: 'Pearl Jam',
+        album: 'MTV Unplugged');
+    expect(TrackMatcher.same(u, _t('Black', 'Pearl Jam', 'Ten')), isFalse);
+    expect(TrackMatcher.same(u, _t('Black (Live MTV Unplugged)', 'Pearl Jam', 'MTV Unplugged')), isTrue);
+    expect(TrackMatcher.same(u, _t('Black', 'Pearl Jam', 'MTV Unplugged')), isTrue);
+    const s = RemoteTrack(id: '2', title: 'Black', artist: 'Pearl Jam', album: 'Ten');
+    expect(TrackMatcher.same(s, _t('Black - 2004 Remaster', 'Pearl Jam', 'Ten')), isTrue);
+    expect(TrackMatcher.same(s, _t("Black (Brendan O'Brien Mix)", 'Pearl Jam', 'Ten Redux')), isFalse);
+    const h = RemoteTrack(id: '3', title: 'Violet', artist: 'Hole', album: 'Live Through This');
+    expect(TrackMatcher.same(h, _t('Violet', 'Hole', 'Live Through This')), isTrue);
   });
 
   test('detecta links de serviços externos', () {

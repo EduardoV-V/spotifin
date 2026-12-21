@@ -140,8 +140,41 @@ class TrackMatcher {
     return fold(first).replaceAll(RegExp(r'^the '), '').replaceAll(RegExp(r'[^a-z0-9]'), '');
   }
 
+  /// Versões que são outra gravação (ao vivo, acústica, remix…). Remaster,
+  /// participações e afins não contam. O álbum também diz ("MTV Unplugged").
+  static Set<String> version(String title, [String album = '']) {
+    final t = fold(title);
+    final tags = [
+      ...RegExp(r'\(.*?\)|\[.*?\]').allMatches(t).map((m) => m.group(0)!),
+      if (RegExp(r'\s-\s').hasMatch(t)) t.substring(t.indexOf(RegExp(r'\s-\s'))),
+    ].join(' ');
+    final a = fold(album);
+    bool has(String s, String re) => RegExp('\\b($re)\\b').hasMatch(s);
+    // No álbum só o que é claramente ao vivo ("Live Through This" é estúdio).
+    final liveAlbum = has(a, r'unplugged|acustico|ao vivo|en vivo|live (at|in|from|on)') ||
+        RegExp(r'\(live\)|^live$').hasMatch(a);
+    return {
+      if (has(tags, 'live|ao vivo|en vivo|unplugged') || liveAlbum) 'live',
+      if (has(tags, 'acoustic|acustico|unplugged') || has(a, 'unplugged|acustico'))
+        'acoustic',
+      if (has(tags, 'remix|mix|rework')) 'remix',
+      if (has(tags, 'demo')) 'demo',
+      if (has(tags, 'instrumental|karaoke')) 'instrumental',
+    };
+  }
+
+  /// Chave de "mesma gravação": título, artista e versão.
+  static String key(RemoteTrack r) =>
+      '${title(r.title)}|${artist(r.artist)}|${(version(r.title, r.album).toList()..sort()).join(',')}';
+
+  /// Título sem o que vem entre parênteses/depois de " - " (para buscar).
+  static String bare(String t) =>
+      t.replaceAll(RegExp(r'\(.*?\)|\[.*?\]'), ' ').split(RegExp(r'\s-\s')).first.trim();
+
   static bool same(RemoteTrack r, Track t) =>
-      title(r.title) == title(t.title) && sameArtist(r.artist, t.artist);
+      title(r.title) == title(t.title) &&
+      sameArtist(r.artist, t.artist) &&
+      setEquals(version(r.title, r.album), version(t.title, t.album));
 
   static bool sameArtist(String a, String b) {
     final ra = artist(a), ta = artist(b);
@@ -299,7 +332,7 @@ class SoulSync extends ChangeNotifier {
     for (final t in l..sort((a, b) => b.popularity.compareTo(a.popularity))) {
       final a = TrackMatcher.artist(t.artist);
       if (a != want && !a.contains(want)) continue;
-      if (seen.add(TrackMatcher.title(t.title))) out.add(t);
+      if (seen.add(TrackMatcher.key(t))) out.add(t);
     }
     return out;
   }
@@ -366,12 +399,17 @@ class SoulSync extends ChangeNotifier {
   /// A faixa já está arquivada na biblioteca do SoulSync?
   Future<bool> inLibrary(RemoteTrack t) async {
     final d = await _call('GET',
-        '/api/library/v2/songs?search=${Uri.encodeQueryComponent(t.title)}&limit=20') as Map;
+        '/api/library/v2/songs?search=${Uri.encodeQueryComponent(TrackMatcher.bare(t.title))}&limit=50') as Map;
     for (final s in ((d['songs'] as List?) ?? const [])) {
       final r = RemoteTrack(
-          id: '${s['id']}', title: '${s['title']}', artist: '${s['artist_name']}');
+          id: '${s['id']}',
+          title: '${s['title']}',
+          artist: '${s['artist_name']}',
+          album: '${s['album_title'] ?? ''}');
       if (TrackMatcher.title(r.title) == TrackMatcher.title(t.title) &&
-          TrackMatcher.sameArtist(r.artist, t.artist)) {
+          TrackMatcher.sameArtist(r.artist, t.artist) &&
+          setEquals(TrackMatcher.version(r.title, r.album),
+              TrackMatcher.version(t.title, t.album))) {
         return true;
       }
     }
