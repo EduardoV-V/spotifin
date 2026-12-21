@@ -196,7 +196,7 @@ Releases are produced by the *Release* GitHub Actions workflow:
 
 1. Update `version:` in `pubspec.yaml` and `appVersion` in `lib/app/version.dart` (they must match).
 2. Commit, then push a tag: `git tag v1.0.1 && git push origin v1.0.1`.
-3. The workflow builds Windows (x64) and Linux (x64 and ARM64) and creates a **draft** release with installers, packages, checksums and `build-manifest.json`. Review the notes and publish.
+3. The workflow builds Windows (x64), Linux (x64 and ARM64) and Android, and publishes the release with installers, packages, checksums, `build-manifest.json` and notes grouped from the commit prefixes (`fix`, `add`, `enhancement`, `chore`). If any platform fails, or the workflow is started by hand, the release stays a **draft** for review.
 </details>
 
 <details>
