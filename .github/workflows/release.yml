@@ -152,11 +152,16 @@ jobs:
 
   release:
     needs: [meta, windows, linux, android]
-    # Uma arquitetura Linux que falhe não segura o release das outras.
+    # Sobe o que ficou pronto mesmo se uma arquitetura Linux falhar; nesse
+    # caso (ou fora de um push de tag) o release fica como rascunho.
     if: ${{ !cancelled() && needs.windows.result == 'success' && needs.android.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Release notes
+        run: python3 .github/scripts/release_notes.py "v${{ needs.meta.outputs.version }}" "${{ github.repository }}" > notes.md && cat notes.md
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -186,6 +191,8 @@ jobs:
         with:
           tag_name: v${{ needs.meta.outputs.version }}
           name: Spotifin v${{ needs.meta.outputs.version }}
-          draft: true
-          generate_release_notes: true
+          # Publicado só se todas as plataformas passaram e veio de uma tag.
+          draft: ${{ needs.linux.result != 'success' || github.ref_type != 'tag' }}
+          make_latest: ${{ needs.linux.result == 'success' && github.ref_type == 'tag' }}
+          body_path: notes.md
           files: dist/*
