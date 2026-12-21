@@ -21,7 +21,7 @@ Section: sound
 Priority: optional
 Architecture: $ARCH
 Installed-Size: $SIZE_KB
-Depends: libgtk-3-0, libmpv2 | libmpv1, libsecret-1-0, libjsoncpp25 | libjsoncpp24 | libjsoncpp1
+Depends: libgtk-3-0, libmpv2 | libmpv1, libsecret-1-0
 Recommends: gnome-keyring | kwalletmanager, zenity | kdialog
 Maintainer: Eduardo Valente <valenteeduardo39@gmail.com>
 Homepage: https://github.com/

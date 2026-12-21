@@ -101,10 +101,10 @@ mkdir spotifin && tar -xzf Spotifin_LinuxX64_vX.Y.Z.tar.gz -C spotifin
 ./spotifin/spotifin
 ```
 
-Spotifin needs GTK 3, `libmpv` (the audio engine), `libsecret` and `jsoncpp`. The `.deb` pulls them in for you. For the tarball on Debian/Ubuntu:
+Spotifin needs GTK 3, `libmpv` (the audio engine) and `libsecret`. The `.deb` pulls them in for you. For the tarball on Debian/Ubuntu:
 
 ```bash
-sudo apt install libgtk-3-0 libmpv2 libsecret-1-0 libjsoncpp25 zenity
+sudo apt install libgtk-3-0 libmpv2 libsecret-1-0 zenity
 ```
 
 A Secret Service provider (GNOME Keyring or KWallet) is recommended to store your login token safely. Without one, Spotifin stores it in a local file instead.
@@ -184,7 +184,7 @@ flutter build apk --release
 Platform notes:
 
 - **Windows:** Visual Studio with the "Desktop development with C++" workload.
-- **Linux:** `sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev mpv libsecret-1-dev libjsoncpp-dev`
+- **Linux:** `sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev mpv libsecret-1-dev`
 - **Android:** Android SDK, `minSdk` 23. If your Jellyfin server uses plain HTTP on your LAN, allow cleartext traffic in `AndroidManifest.xml` (`android:usesCleartextTraffic="true"`).
 - Do not build the same folder from Windows and from WSL, because the generated files differ. Use a separate clone for each.
 </details>
