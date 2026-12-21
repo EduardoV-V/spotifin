@@ -16,6 +16,7 @@ import '../../widgets/playlist_cover.dart';
 import '../../widgets/smooth_scroll.dart';
 import '../../widgets/playlist_details.dart';
 import '../../widgets/track_tile.dart';
+import '../../widgets/fast_scroller.dart';
 
 Widget _cover(BuildContext context, PlaylistInfo p, double size) =>
     PlaylistCover(id: p.id, size: size);
@@ -166,6 +167,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     _top = MediaQuery.paddingOf(context).top;
     _mobileInit = MediaQuery.sizeOf(context).width < 700;
     _scope.reload.addListener(_load);
+    _scope.playlists.addListener(_onService);
     _scrollCtl.addListener(() {
       final b = _scrollCtl.hasClients && _scrollCtl.offset > 300;
       if (b != _bar) setState(() => _bar = b);
@@ -183,6 +185,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
   @override
   void dispose() {
     _scope.reload.removeListener(_load);
+    _scope.playlists.removeListener(_onService);
     _scrollCtl.dispose();
     _qCtl.dispose();
     final id = widget.info.id;
@@ -240,13 +243,27 @@ class _PlaylistPageState extends State<PlaylistPage> {
     }
   }
 
+  /// O serviço mudou o cache desta playlist (mudança otimista, confirmação
+  /// do servidor ou desfazer após erro): mostra o que está no cache.
+  Future<void> _onService() async {
+    if (_deleting || !mounted) return;
+    final c = await _scope.client.cachedPlaylistTracks(widget.info.id);
+    if (c == null || !mounted) return;
+    String sig(List<Track> l) =>
+        l.map((t) => t.playlistItemId ?? t.id).join('|');
+    if (sig(c) != sig(_tracks)) setState(() => _tracks = c);
+  }
+
   Future<void> _remove(Track t) async {
-    // Otimista: some da tela primeiro, depois confirma no servidor.
+    // Otimista: some da tela na hora; o servidor confirma em segundo plano e,
+    // se recusar, o serviço desfaz e avisa (sem recarregar a lista inteira).
     final i = _tracks.indexOf(t);
     if (i >= 0) setState(() => _tracks.removeAt(i));
     final err = await _scope.playlists.removeEntry(widget.info.id, t);
-    if (err != null && mounted) _toast(err);
-    await _load();
+    if (err != null && mounted) {
+      _toast(err);
+      await _load();
+    }
   }
 
   Future<void> _reorder(int from, int to) async {
@@ -434,6 +451,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                   const SizedBox(width: 6),
                   Expanded(
                     child: TextField(
+                      onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
                       controller: _qCtl,
                       onChanged: (v) => setState(() => _q = v),
                       style: const TextStyle(fontSize: 14),
@@ -725,6 +743,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
           if (_searching)
             Expanded(
               child: TextField(
+                onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
                 controller: _qCtl,
                 autofocus: true,
                 style: const TextStyle(fontSize: 14),
@@ -941,7 +960,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
                     ),
                   ),
                 ),
-                NotificationListener<ScrollNotification>(
+                FastScroller(
+                  controller: _scrollCtl,
+                  topInset: MediaQuery.paddingOf(context).top + 56 + 52,
+                  bottomInset: bottomReserve(context),
+                  child: NotificationListener<ScrollNotification>(
                   onNotification: wide ? null : _snapSearch,
                   child: CustomScrollView(controller: _scrollCtl, slivers: [
                   if (!wide) SliverToBoxAdapter(child: _mobileSearch()),
@@ -1061,7 +1084,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                     ),
                   SliverToBoxAdapter(
                       child: SizedBox(height: bottomReserve(context))),
-                ])),
+                ]))),
               ]));
             }),
     );

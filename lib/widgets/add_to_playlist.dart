@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../app/app_scope.dart';
 import '../core/jellyfin/models.dart';
+import 'keyboard.dart';
 
 Future<String?> askName(BuildContext context,
     {String title = 'Nova playlist', String initial = ''}) {
@@ -32,6 +33,7 @@ void _snack(BuildContext context, String msg) => ScaffoldMessenger.of(context)
 
 Future<void> showAddToPlaylist(BuildContext context, List<Track> tracks) async {
   final svc = AppScope.of(context).playlists;
+  dismissKeyboard();
   final choice = await showModalBottomSheet<PlaylistInfo?>(
     context: context,
     builder: (ctx) => SafeArea(

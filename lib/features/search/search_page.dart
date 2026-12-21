@@ -93,9 +93,12 @@ class _SearchPageState extends State<SearchPage> {
             ),
           ),
           const SizedBox(height: 22),
-          const Text('Navegar por todas',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 12),
+          // Sem gêneros marcados no servidor: não mostra um título vazio.
+          if (g == null || g.isNotEmpty) ...[
+            const Text('Navegar por todas',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 12),
+          ],
           if (g == null)
             const Padding(
                 padding: EdgeInsets.all(32),
@@ -417,6 +420,7 @@ class _MobileSearchPageState extends State<MobileSearchPage> {
                   onPressed: () => Navigator.of(context).pop()),
               Expanded(
                 child: TextField(
+                  onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
                   controller: _ctrl,
                   autofocus: true,
                   onChanged: _onChanged,
@@ -514,11 +518,15 @@ class _MobileSearchPageState extends State<MobileSearchPage> {
                               ),
                             )),
                       if (!_loading && _tracks.isEmpty && _artist == null)
-                        const Padding(
-                            padding: EdgeInsets.all(32),
+                        Padding(
+                            padding: const EdgeInsets.all(32),
                             child: Center(
-                                child: Text('Nada encontrado',
-                                    style: TextStyle(
+                                child: Text(
+                                    AppScope.of(context).conn.offline
+                                        ? 'Sem conexão: nada encontrado nas músicas salvas neste aparelho'
+                                        : 'Nada encontrado',
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
                                         color: AppColors.textSecondary)))),
                       SizedBox(height: bottomReserve(context)),
                     ]),

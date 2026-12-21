@@ -7,6 +7,7 @@ import '../app/app_scope.dart';
 import '../app/theme.dart';
 import '../core/cache/local_covers.dart';
 import 'playlist_cover.dart';
+import 'keyboard.dart';
 
 class PlaylistEdit {
   final String name;
@@ -20,6 +21,7 @@ class PlaylistEdit {
 /// Diálogo "Nome e detalhes": nome, descrição e foto da playlist.
 Future<PlaylistEdit?> showPlaylistDetails(
     BuildContext context, String id, String name, int version) {
+  dismissKeyboard();
   if (MediaQuery.sizeOf(context).width < 700) {
     return showModalBottomSheet<PlaylistEdit>(
       context: context,

@@ -19,6 +19,7 @@ import '../../widgets/track_tile.dart';
 import '../downloads/downloads_page.dart';
 import '../playlists/playlists_page.dart';
 import '../settings/settings_page.dart';
+import '../../widgets/fast_scroller.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -42,12 +43,24 @@ class _HomePageState extends State<HomePage> {
     _init = true;
     _scope = AppScope.of(context);
     _scope.reload.addListener(_reload);
+    _wasOnline = _scope.conn.online;
+    _scope.conn.addListener(_onConn);
     _load();
+  }
+
+  bool _wasOnline = true;
+
+  /// Voltou a conexão: recarrega se a Home estava mostrando dados locais.
+  void _onConn() {
+    final on = _scope.conn.online;
+    if (on && !_wasOnline && _error != null) _load(force: true);
+    _wasOnline = on;
   }
 
   @override
   void dispose() {
     _scope.reload.removeListener(_reload);
+    _scope.conn.removeListener(_onConn);
     super.dispose();
   }
 
@@ -58,17 +71,85 @@ class _HomePageState extends State<HomePage> {
       _loading = _feed == null;
       _error = null;
     });
+    if (_feed == null) {
+      // Mostra o último feed guardado na hora; a rede atualiza depois.
+      final c = await _scope.client.cachedHomeFeed();
+      if (c != null && mounted && _feed == null) {
+        setState(() {
+          _feed = c;
+          _loading = false;
+        });
+      }
+    }
     try {
       final f = await _scope.client.homeFeed(force: force);
       if (mounted) setState(() => _feed = f);
     } on JellyfinException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (_) {
-      if (mounted) setState(() => _error = 'Erro de rede ao carregar músicas.');
+      if (mounted) setState(() => _error = 'Sem conexão com o servidor.');
     } finally {
+      // Sem feed nenhum (nem em cache): monta a Home com o que existe neste
+      // aparelho (baixadas, curtidas, playlists salvas) em vez de tela vazia.
+      if (mounted && _feed == null && _error != null) {
+        final local = _scope.client.offlineTracks?.call() ?? const <Track>[];
+        _feed = HomeFeed(local.take(60).toList(), const [], const []);
+      }
       if (mounted) setState(() => _loading = false);
     }
   }
+
+  Widget _offlineBanner() => ListenableBuilder(
+        listenable: _scope.conn,
+        builder: (context, _) {
+          if (!_scope.conn.offline && _error == null) {
+            return const SizedBox.shrink();
+          }
+          final forced = _scope.conn.forced;
+          final n = _scope.downloads.completedTracks.length;
+          return Container(
+            margin: const EdgeInsets.only(top: 8, bottom: 4),
+            padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+            decoration: BoxDecoration(
+                color: const Color(0xFF242424),
+                borderRadius: BorderRadius.circular(8)),
+            child: Row(children: [
+              const Icon(Icons.cloud_off, color: AppColors.textSecondary),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                          forced
+                              ? 'Modo offline ativado'
+                              : (_scope.conn.offline
+                                  ? 'Sem conexão com o servidor'
+                                  : (_error ?? '')),
+                          style: const TextStyle(fontWeight: FontWeight.w700)),
+                      Text('Mostrando o que está salvo neste aparelho • $n baixadas',
+                          style: const TextStyle(
+                              fontSize: 12, color: AppColors.textSecondary)),
+                    ]),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => const DownloadsPage())),
+                child: const Text('Baixadas'),
+              ),
+              if (!forced)
+                IconButton(
+                  tooltip: 'Tentar reconectar',
+                  icon: const Icon(Icons.refresh),
+                  onPressed: () async {
+                    await _scope.conn.check();
+                    if (mounted && _scope.conn.online) _load(force: true);
+                  },
+                ),
+            ]),
+          );
+        },
+      );
 
   List<_Album> _albums(List<Track> l) {
     final seen = <String>{};
@@ -224,6 +305,7 @@ class _HomePageState extends State<HomePage> {
         padding: EdgeInsets.fromLTRB(pad, 8, pad, bottomReserve(context)),
         children: [
       ...top,
+      _offlineBanner(),
       const SizedBox(height: 8),
       ListenableBuilder(
         listenable: RecentStore.instance,
@@ -712,17 +794,28 @@ class FavoritesPage extends StatefulWidget {
 
 class _FavoritesPageState extends State<FavoritesPage> {
   List<Track>? _l;
+  final _sc = SmoothScrollController();
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_l == null) {
-      AppScope.of(context).client.favoriteTracks().then((v) {
+      final scope = AppScope.of(context);
+      // Mostra na hora o que está em cache (também offline) e atualiza depois.
+      final cached = scope.favorites.tracks;
+      if (cached.isNotEmpty) _l = List.of(cached);
+      scope.client.favoriteTracks().then((v) {
         if (mounted) setState(() => _l = v);
       }).catchError((_) {
-        if (mounted) setState(() => _l = const []);
+        if (mounted && _l == null) setState(() => _l = const []);
       });
     }
+  }
+
+  @override
+  void dispose() {
+    _sc.dispose();
+    super.dispose();
   }
 
   @override
@@ -733,10 +826,16 @@ class _FavoritesPageState extends State<FavoritesPage> {
       appBar: AppBar(title: const Text('Músicas curtidas')),
       body: l == null
           ? const Center(child: CircularProgressIndicator())
-          : SmoothListView.builder(
-              itemCount: l.length,
-              itemBuilder: (_, i) => TrackTile(
-                  track: l[i], onTap: () => p.playQueue(List.of(l), i)),
+          : FastScroller(
+              controller: _sc,
+              bottomInset: bottomReserve(context),
+              child: ListView.builder(
+                controller: _sc,
+                padding: EdgeInsets.only(bottom: bottomReserve(context)),
+                itemCount: l.length,
+                itemBuilder: (_, i) => TrackTile(
+                    track: l[i], onTap: () => p.playQueue(List.of(l), i)),
+              ),
             ),
     );
   }

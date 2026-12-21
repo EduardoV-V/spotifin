@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app/app_scope.dart';
 import '../app/theme.dart';
 import '../core/connect/connect_service.dart';
+import 'keyboard.dart';
 
 IconData _iconFor(String name) {
   final n = name.toLowerCase();
@@ -71,6 +72,7 @@ void showDevicesSheet(BuildContext context) {
   final scope = AppScope.of(context);
   final messenger = ScaffoldMessenger.of(context);
   scope.connect.poll();
+  dismissKeyboard();
   showModalBottomSheet(
     context: context,
     backgroundColor: AppColors.elevated,

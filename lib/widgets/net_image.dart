@@ -102,7 +102,15 @@ class _NetImageState extends State<NetImage> {
           fit: widget.fit,
           errorBuilder: (c, e, s) => _err(c, e));
     }
-    if (f == null) return SizedBox(width: widget.width, height: widget.height);
+    // Sem rede e sem cópia em disco: mostra o "erro" (ícone) em vez de um
+    // buraco; carregando: um fundo neutro, como no Spotify.
+    if (f == null && _net) return _err(context);
+    if (f == null) {
+      return Container(
+          width: widget.width,
+          height: widget.height,
+          color: const Color(0xFF282828));
+    }
     return Image.file(f,
         key: ValueKey(f.path),
         cacheWidth: widget.cacheWidth,

@@ -14,6 +14,7 @@ import '../features/player/now_playing_page.dart';
 import 'add_to_playlist.dart';
 import 'cover.dart';
 import 'playlist_cover.dart';
+import 'keyboard.dart';
 
 class MenuEntry {
   final IconData? icon;
@@ -520,6 +521,7 @@ class _SheetHeader extends StatelessWidget {
 /// cabeçalho ou rolando a lista para expandir.
 Future<void> showSheetEntries(
     BuildContext context, Widget header, List<MenuEntry> entries) {
+  dismissKeyboard();
   return showModalBottomSheet(
     context: context,
     useRootNavigator: true,
@@ -574,9 +576,11 @@ class _SheetBodyState extends State<_SheetBody> {
       maxChildSize: 0.92,
       snap: true,
       snapSizes: [init],
-      builder: (ctx, ctl) => Container(
-        decoration: const BoxDecoration(
-          color: Color(0xFF282828),
+      // Material (e não Container colorido) para o ripple dos ListTile aparecer.
+      builder: (ctx, ctl) => Material(
+        color: const Color(0xFF282828),
+        clipBehavior: Clip.antiAlias,
+        shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
         ),
         child: CustomScrollView(

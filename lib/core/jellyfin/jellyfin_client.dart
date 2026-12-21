@@ -47,12 +47,25 @@ class JellyfinClient {
       return normalizeUrl(t);
     }
     final bare = normalizeUrl(t).substring('http://'.length);
-    for (final scheme in const ['https', 'http']) {
-      if (await _pingBase('$scheme://$bare', const Duration(seconds: 4))) {
-        return '$scheme://$bare';
-      }
+    // Só o IP/host (sem porta): também tenta as portas padrão do Jellyfin.
+    // Antes "192.168.1.10" ia para a porta 80 e nunca achava o servidor.
+    final u = Uri.tryParse('http://$bare');
+    final host = (u != null && u.host.isNotEmpty && !u.hasPort) ? u.host : null;
+    final path = u?.path ?? '';
+    final noPort = host != null;
+    final candidates = [
+      'https://$bare',
+      'http://$bare',
+      if (host != null) 'http://$host:8096$path',
+      if (host != null) 'https://$host:8920$path',
+    ];
+    // Em paralelo; vence o primeiro da lista (ordem de preferência) que responder.
+    final ok = await Future.wait(candidates
+        .map((c) => _pingBase(c, const Duration(seconds: 4))));
+    for (var i = 0; i < candidates.length; i++) {
+      if (ok[i]) return candidates[i];
     }
-    return 'http://$bare';
+    return noPort ? 'http://$host:8096$path' : 'http://$bare';
   }
 
   Future<bool> _pingBase(String base, Duration t) async {
@@ -166,7 +179,7 @@ class JellyfinClient {
     int startIndex = 0,
     int limit = 100,
     String? searchTerm,
-    String sortBy = 'SortName',
+    String sortBy = 'Name', // SortName de faixas vem inconsistente no servidor (itens no fim da lista)
     String sortOrder = 'Ascending',
     String? filters,
     String? genre,
@@ -186,7 +199,12 @@ class JellyfinClient {
       if (searchTerm != null && searchTerm.trim().isNotEmpty)
         'searchTerm': searchTerm.trim(),
     });
-    final res = await _http.get(uri, headers: authHeaders);
+    if (offlineForced) throw TimeoutException('modo offline');
+    // Sem timeout, com o servidor fora do ar a Home ficava carregando para
+    // sempre (o TCP do Android demora minutos para desistir).
+    final res = await _guard(() => _http
+        .get(uri, headers: authHeaders)
+        .timeout(const Duration(seconds: 12)));
     if (res.statusCode != 200) {
       throw JellyfinException('Falha ao listar músicas (HTTP ${res.statusCode}).');
     }
@@ -233,8 +251,10 @@ class JellyfinClient {
       'fields': 'MediaSources',
       ...query,
     });
+    // Servidor já marcado como fora: falha rápido e cai no cache.
+    final t = serverReachable ? timeout : const Duration(seconds: 4);
     Future<http.Response> go() =>
-        _http.get(uri, headers: authHeaders).timeout(timeout);
+        _http.get(uri, headers: authHeaders).timeout(t);
     final res = await (markOffline ? _guard(go) : go());
     if (res.statusCode != 200) {
       throw JellyfinException('Falha na busca (HTTP ${res.statusCode}).');
@@ -309,6 +329,25 @@ class JellyfinClient {
   HomeFeed? _feed;
   String? _feedUser;
 
+  /// Último feed guardado (qualquer idade), para a Home abrir na hora,
+  /// inclusive sem conexão.
+  Future<HomeFeed?> cachedHomeFeed() async {
+    final f = _feed;
+    if (f != null && _feedUser == session?.userId) return f;
+    final c = await MetaCache.get(
+        'feed_${session?.userId}', const Duration(days: 3650));
+    if (c == null) return null;
+    try {
+      List<Track> l(String k) => [
+            for (final e in (c[k] as List))
+              Track.fromStored(e as Map<String, dynamic>)
+          ];
+      return HomeFeed(l('r'), l('a'), l('t'));
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Três consultas, em cache por 5 min: tudo da Home vem daqui.
   Future<HomeFeed> homeFeed({bool force = false}) async {
     final f = _feed;
@@ -331,6 +370,17 @@ class JellyfinClient {
       }
     }
 
+    // Servidor sabidamente fora: usa o último feed guardado, de qualquer
+    // idade, sem esperar timeouts.
+    if (offlineForced || !serverReachable) {
+      if (f != null && _feedUser == session?.userId) return f;
+      final c = await MetaCache.get(fk, const Duration(days: 3650));
+      final h = c == null ? null : parse(c);
+      if (h != null) {
+        _feedUser = session?.userId;
+        return _feed = h;
+      }
+    }
     if (!force && f == null) {
       final c = await MetaCache.get(fk, const Duration(minutes: 10));
       final h = c == null ? null : parse(c);
@@ -426,6 +476,7 @@ class JellyfinClient {
       final local = _searchOffline(term, limit);
       if (local.isNotEmpty) onPartial(local);
     }
+    if (!serverReachable) return _searchOffline(term, limit);
     try {
       final r = await _searchOnline(term, limit, onPartial);
       if (_searchCache.length > 60) _searchCache.remove(_searchCache.keys.first);
@@ -439,6 +490,10 @@ class JellyfinClient {
 
   /// True quando o usuário ligou o modo offline manual.
   bool offlineForced = false;
+
+  /// Atualizado pelo ConnectivityService: false quando o último teste do
+  /// servidor falhou (celular sem rede ou servidor desligado).
+  bool serverReachable = true;
 
   Future<List<Track>> _searchOnline(String term, int limit,
       [void Function(List<Track>)? onPartial]) async {
@@ -721,10 +776,13 @@ class JellyfinClient {
     if (s == null) return null;
     if (_avatar.containsKey(s.userId)) return _avatar[s.userId];
     try {
-      final res = await _http.get(
-          Uri.parse('${s.serverUrl}/Users/${s.userId}/Images/Primary')
-              .replace(queryParameters: {'maxWidth': '160'}),
-          headers: authHeaders);
+      if (offlineForced || !serverReachable) return _avatar[s.userId];
+      final res = await _http
+          .get(
+              Uri.parse('${s.serverUrl}/Users/${s.userId}/Images/Primary')
+                  .replace(queryParameters: {'maxWidth': '160'}),
+              headers: authHeaders)
+          .timeout(const Duration(seconds: 8));
       final ct = res.headers['content-type'] ?? '';
       if (res.statusCode == 200 && ct.startsWith('image/') && res.bodyBytes.isNotEmpty) {
         return _avatar[s.userId] = res.bodyBytes;
@@ -744,8 +802,10 @@ class JellyfinClient {
     var out = <LyricLine>[];
     try {
       final s = _requireSession();
-      final res = await _http.get(Uri.parse('${s.serverUrl}/Audio/$id/Lyrics'),
-          headers: authHeaders);
+      if (offlineForced) return out;
+      final res = await _http
+          .get(Uri.parse('${s.serverUrl}/Audio/$id/Lyrics'), headers: authHeaders)
+          .timeout(const Duration(seconds: 10));
       if (res.statusCode == 200) {
         final j = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
         for (final e in (j['Lyrics'] as List? ?? const [])) {
@@ -773,10 +833,13 @@ class JellyfinClient {
     }
     try {
       final s = _requireSession();
-      final res = await _http.get(
-          Uri.parse('${s.serverUrl}/Artists/${Uri.encodeComponent(name)}')
-              .replace(queryParameters: {'userId': s.userId}),
-          headers: authHeaders);
+      if (offlineForced) return null;
+      final res = await _http
+          .get(
+              Uri.parse('${s.serverUrl}/Artists/${Uri.encodeComponent(name)}')
+                  .replace(queryParameters: {'userId': s.userId}),
+              headers: authHeaders)
+          .timeout(const Duration(seconds: 8));
       if (res.statusCode == 200) {
         final j = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
         final tags = (j['ImageTags'] as Map?) ?? const {};
@@ -867,10 +930,13 @@ class JellyfinClient {
 
   Future<List<Track>> artistTracks(String name) async {
     final s = _requireSession();
-    final res = await _http.get(
-        Uri.parse('${s.serverUrl}/Artists/${Uri.encodeComponent(name)}')
-            .replace(queryParameters: {'userId': s.userId}),
-        headers: authHeaders);
+    if (offlineForced) throw TimeoutException('modo offline');
+    final res = await _guard(() => _http
+        .get(
+            Uri.parse('${s.serverUrl}/Artists/${Uri.encodeComponent(name)}')
+                .replace(queryParameters: {'userId': s.userId}),
+            headers: authHeaders)
+        .timeout(const Duration(seconds: 12)));
     if (res.statusCode != 200) return const [];
     final id = (jsonDecode(utf8.decode(res.bodyBytes))
         as Map<String, dynamic>)['Id'] as String;
@@ -1000,7 +1066,9 @@ class JellyfinClient {
       'recursive': 'true',
       'limit': '0',
     });
-    final res = await _http.get(uri, headers: authHeaders);
+    final res = await _http
+        .get(uri, headers: authHeaders)
+        .timeout(const Duration(seconds: 12));
     if (res.statusCode != 200) {
       throw JellyfinException('Falha ao consultar a biblioteca (HTTP ${res.statusCode}).');
     }

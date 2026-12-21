@@ -7,6 +7,7 @@ import '../../core/recent/recent_store.dart';
 import '../../widgets/cover.dart';
 import '../../widgets/smooth_scroll.dart';
 import '../../widgets/track_tile.dart';
+import '../../widgets/fast_scroller.dart';
 
 class AlbumPage extends StatefulWidget {
   final String albumId, name, artist;
@@ -46,7 +47,11 @@ class _AlbumPageState extends State<AlbumPage> {
     return Scaffold(
       body: l == null
           ? const Center(child: CircularProgressIndicator())
-          : CustomScrollView(controller: _sc, slivers: [
+          : FastScroller(
+              controller: _sc,
+              topInset: MediaQuery.paddingOf(context).top + 56,
+              bottomInset: bottomReserve(context),
+              child: CustomScrollView(controller: _sc, slivers: [
               SliverAppBar(pinned: true, backgroundColor: const Color(0xFF181818)),
               SliverToBoxAdapter(
                 child: Padding(
@@ -105,8 +110,9 @@ class _AlbumPageState extends State<AlbumPage> {
                         onTap: () => _play(l, i)),
                     childCount: l.length),
               ),
-              const SliverToBoxAdapter(child: SizedBox(height: 24)),
-            ]),
+              SliverToBoxAdapter(
+                  child: SizedBox(height: bottomReserve(context))),
+            ])),
     );
   }
 }

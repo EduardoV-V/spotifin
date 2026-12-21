@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/artists/artist_info_service.dart';
 
@@ -13,6 +14,7 @@ import '../../core/storage/session_store.dart';
 import '../../widgets/download_quality_picker.dart';
 import '../downloads/downloads_page.dart';
 import '../auth/login_page.dart';
+import '../../core/log/app_log.dart';
 
 void openSettings(BuildContext context) {
   Navigator.of(context)
@@ -37,26 +39,37 @@ class _SettingsPageState extends State<SettingsPage> {
       _busy = true;
       _status = null;
     });
-    final resolved = await scope.client.resolveServerUrl(_url.text);
-    if (mounted) _url.text = resolved;
-    final ok = await scope.client.ping(resolved);
-    if (!ok) {
+    try {
+      final resolved = await scope.client.resolveServerUrl(_url.text);
+      if (mounted) _url.text = resolved;
+      final ok = await scope.client.ping(resolved);
+      if (!ok) {
+        if (mounted) {
+          setState(() {
+            _busy = false;
+            _status = 'Servidor inacessível nesse endereço.';
+          });
+        }
+        return;
+      }
+      final old = scope.client.session!.serverUrl;
+      final updated = scope.client.updateServerUrl(resolved);
+      await SessionStore.replaceServerUrl(old, updated.serverUrl);
+      await SessionStore.save(updated);
+      await scope.player.stop();
+      scope.reload.value++;
+      scope.watcher.restart();
+      if (mounted) Navigator.of(context).pop();
+    } catch (e, st) {
+      // Antes uma exceção aqui deixava o botão travado sem mensagem.
+      AppLog.error(e, st, 'settings.saveUrl');
       if (mounted) {
         setState(() {
           _busy = false;
-          _status = 'Servidor inacessível nesse endereço.';
+          _status = 'Não foi possível usar esse endereço: $e';
         });
       }
-      return;
     }
-    final old = scope.client.session!.serverUrl;
-    final updated = scope.client.updateServerUrl(resolved);
-    await SessionStore.replaceServerUrl(old, updated.serverUrl);
-    await SessionStore.save(updated);
-    await scope.player.stop();
-    scope.reload.value++;
-    scope.watcher.restart();
-    if (mounted) Navigator.of(context).pop();
   }
 
   List<JellyfinSession> _accounts = [];
@@ -241,6 +254,15 @@ class _SettingsPageState extends State<SettingsPage> {
             const SizedBox(height: 8),
             ListTile(
               contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.bug_report_outlined),
+              title: const Text('Log de erros'),
+              subtitle: const Text('Ver, copiar ou limpar (para diagnóstico)'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const _LogPage())),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.system_update_alt),
               title: const Text('Verificar atualizações'),
               subtitle: const Text('Versão $appVersion'),
@@ -380,4 +402,65 @@ class _MetaKeysState extends State<_MetaKeys> {
           child: const Text('Testar conexão'),
         ),
       ]);
+}
+
+
+class _LogPage extends StatefulWidget {
+  const _LogPage();
+  @override
+  State<_LogPage> createState() => _LogPageState();
+}
+
+class _LogPageState extends State<_LogPage> {
+  String? _text;
+
+  @override
+  void initState() {
+    super.initState();
+    _read();
+  }
+
+  Future<void> _read() async {
+    final t = await AppLog.read();
+    if (mounted) setState(() => _text = t);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = _text;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Log de erros'), actions: [
+        IconButton(
+          tooltip: 'Copiar',
+          icon: const Icon(Icons.copy),
+          onPressed: t == null || t.isEmpty
+              ? null
+              : () {
+                  Clipboard.setData(ClipboardData(text: t));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Log copiado')));
+                },
+        ),
+        IconButton(
+          tooltip: 'Limpar',
+          icon: const Icon(Icons.delete_outline),
+          onPressed: () async {
+            await AppLog.clear();
+            _read();
+          },
+        ),
+      ]),
+      body: t == null
+          ? const Center(child: CircularProgressIndicator())
+          : t.trim().isEmpty
+              ? const Center(child: Text('Nenhum erro registrado.'))
+              : SingleChildScrollView(
+                  reverse: true,
+                  padding: const EdgeInsets.all(12),
+                  child: SelectableText(t,
+                      style: const TextStyle(
+                          fontFamily: 'monospace', fontSize: 11)),
+                ),
+    );
+  }
 }

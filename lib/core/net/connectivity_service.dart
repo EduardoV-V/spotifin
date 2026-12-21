@@ -53,6 +53,7 @@ class ConnectivityService extends ChangeNotifier {
   }
 
   void _set(bool ok) {
+    _client.serverReachable = ok;
     if (ok == _reachable) return;
     _reachable = ok;
     notifyListeners();
@@ -62,6 +63,7 @@ class ConnectivityService extends ChangeNotifier {
   void reportFailure() {
     if (_reachable && !_forced) {
       _reachable = false;
+      _client.serverReachable = false;
       notifyListeners();
     }
     _schedule(const Duration(seconds: 3));
@@ -77,6 +79,7 @@ class ConnectivityService extends ChangeNotifier {
     } catch (_) {}
     if (!v) {
       _reachable = true;
+      _client.serverReachable = true;
       unawaited(check());
     }
   }

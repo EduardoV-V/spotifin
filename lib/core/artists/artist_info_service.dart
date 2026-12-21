@@ -10,6 +10,10 @@ import '../i18n/strings.dart';
 
 /// Dados de artista vindos de APIs públicas (não do Jellyfin):
 /// Deezer (foto, fãs) e TheAudioDB (banner/fanart, biografia por idioma).
+
+/// User-Agent dos serviços de metadados. A Wikimedia exige um contato
+/// (URL) e limita com HTTP 429 clientes sem identificação.
+const kMetaUserAgent = {'User-Agent': 'Spotifin/1.0 (Jellyfin music client)'};
 class ArtistInfo {
   final String name;
   final String? picture;
@@ -58,14 +62,16 @@ class ArtistInfoService {
   static final instance = ArtistInfoService._();
 
   /// Chave pública gratuita do TheAudioDB; pode ser trocada nas configurações.
-  static const audioDbDefault = '2';
+  /// A antiga chave de teste '2' passou a responder 404; '123' é a pública atual.
+  static const audioDbDefault = '123';
   static const audioDbPref = 'meta_audiodb';
 
   Future<String> audioDbKey() async {
-    final v = (await SharedPreferences.getInstance()).getString(audioDbPref);
-    return (v == null || v.trim().isEmpty) ? audioDbDefault : v.trim();
+    final v = (await SharedPreferences.getInstance()).getString(audioDbPref)?.trim();
+    return (v == null || v.isEmpty || v == '2') ? audioDbDefault : v;
   }
   static const _ttl = Duration(days: 14);
+  static const _cacheVersion = 2;
   static const _bioFields = {
     'en': 'EN',
     'pt': 'PT',
@@ -84,7 +90,20 @@ class ArtistInfoService {
   final _pending = <String, Future<ArtistInfo?>>{};
   final _http = GuardedClient();
 
-  static String primary(String artist) => artist.split(RegExp(r',\s*|;\s*')).first.trim();
+  /// Primeiro artista de uma string como "A, B feat. C". Não corta nomes
+  /// como "Tyler, The Creator" (vírgula seguida de "The ...").
+  static String primary(String artist) {
+    final a = artist
+        .split(RegExp(r'\s+(?:feat\.?|ft\.?|featuring)\s+|\s*;\s*|\s+/\s+',
+            caseSensitive: false))
+        .first
+        .trim();
+    final parts = a.split(RegExp(r',\s*'));
+    if (parts.length > 1 && RegExp(r'^the\s', caseSensitive: false).hasMatch(parts[1])) {
+      return '${parts[0]}, ${parts[1]}'.trim();
+    }
+    return parts.first.trim();
+  }
   static String _key(String n) => n.toLowerCase().trim();
   static String _fold(String s) {
     const from = 'áàâãäéèêëíìîïóòôõöúùûüçñ';
@@ -129,12 +148,12 @@ class ArtistInfoService {
 
   Future<ArtistInfo?> _load(String name, String k) async {
     final fa = _failAt[k];
-    if (fa != null && DateTime.now().difference(fa).inMinutes < 10) return null;
+    if (fa != null && DateTime.now().difference(fa).inMinutes < 2) return null;
     final sp = await SharedPreferences.getInstance();
     final neg = sp.getInt('ai2n_$k');
     if (neg != null &&
         DateTime.now().millisecondsSinceEpoch - neg <
-            const Duration(days: 1).inMilliseconds) {
+            const Duration(hours: 6).inMilliseconds) {
       return _mem[k] = ArtistInfo(name: name, bio: const {});
     }
     await _acquire();
@@ -152,12 +171,21 @@ class ArtistInfoService {
         final j = jsonDecode(raw) as Map<String, dynamic>;
         final at = DateTime.fromMillisecondsSinceEpoch(j['at'] as int);
         final c = ArtistInfo.fromJson(j['info'] as Map<String, dynamic>);
+        // Entradas gravadas antes da correção da chave do TheAudioDB (v1)
+        // ficaram sem banner/bio: busca de novo uma vez.
+        final ver = (j['v'] as int?) ?? 1;
+        final complete = c.hero != null && c.bio.isNotEmpty;
+        if (ver < _cacheVersion && !complete) {
+          return (await _network(name, k, sp)) ?? c;
+        }
         if (c.picture != null || c.hero != null) {
           _mem[k] = c;
           _warmImages(c);
           // Dados guardados valem para sempre (modo offline); depois de
           // _ttl renova em segundo plano, sem atrasar a tela.
-          if (DateTime.now().difference(at) >= _ttl) {
+          // Sem bio (ex.: Wikipedia limitou na hora): tenta de novo após 1 dia.
+          final age = DateTime.now().difference(at);
+          if (age >= _ttl || (c.bio.isEmpty && age >= const Duration(days: 1))) {
             Future(() => _network(name, k, sp));
           }
           return c;
@@ -201,6 +229,15 @@ class ArtistInfoService {
         final ex = wk['bio'] as String?;
         if (ex != null && !bio.containsKey(S.lang)) bio[S.lang] = ex;
       }
+      // A chave gratuita do TheAudioDB não traz mais biografias: sem texto
+      // no idioma do app, tenta a Wikipedia em inglês.
+      if (bio.isEmpty && S.lang != 'en') {
+        final en = await _wiki(name, 'en');
+        final ex = en?['bio'] as String?;
+        if (ex != null) bio['en'] = ex;
+        picture ??= en?['image'] as String?;
+        hero ??= en?['image'] as String?;
+      }
     }
     if (dz == null && adb == null && picture == null) {
       _failAt[k] = DateTime.now();
@@ -223,12 +260,18 @@ class ArtistInfoService {
     );
     try {
       if (info.picture == null && info.hero == null) {
-        await sp.setInt('ai2n_$k', DateTime.now().millisecondsSinceEpoch);
-        return _mem[k] = info;
+        // Cache negativo só quando as duas fontes responderam (sem falha de
+        // rede); senão tenta de novo na próxima abertura.
+        if (dz != null && adb != null) {
+          await sp.setInt('ai2n_$k', DateTime.now().millisecondsSinceEpoch);
+          return _mem[k] = info;
+        }
+        return info;
       }
       await sp.setString(
           'ai2_$k',
           jsonEncode({
+            'v': _cacheVersion,
             'at': DateTime.now().millisecondsSinceEpoch,
             'info': info.toJson(),
           }));
@@ -238,8 +281,12 @@ class ArtistInfoService {
   }
 
   /// Wikipedia (sem chave, no idioma do app): foto e resumo.
+  /// Após um HTTP 429 a Wikipedia fica em pausa (evita piorar o bloqueio).
+  static DateTime _wikiPauseUntil = DateTime(0);
+
   Future<Map<String, dynamic>?> _wiki(String name, String lang) async {
     final host = '${lang.isEmpty ? 'en' : lang}.wikipedia.org';
+    if (DateTime.now().isBefore(_wikiPauseUntil)) return null;
     try {
       final q = await _http
           .get(Uri.https(host, '/w/api.php', {
@@ -248,8 +295,11 @@ class ArtistInfoService {
             'srsearch': '$name musician OR band OR singer',
             'srlimit': '1',
             'format': 'json',
-          }), headers: const {'User-Agent': 'Spotifin/0.1 (personal use)'})
+          }), headers: kMetaUserAgent)
           .timeout(const Duration(seconds: 8));
+      if (q.statusCode == 429) {
+        _wikiPauseUntil = DateTime.now().add(const Duration(hours: 1));
+      }
       if (q.statusCode != 200) return null;
       final hits = (jsonDecode(utf8.decode(q.bodyBytes))['query']?['search']
               as List?) ??
@@ -260,8 +310,11 @@ class ArtistInfoService {
       final r = await _http
           .get(Uri.https(host,
               '/api/rest_v1/page/summary/${Uri.encodeComponent(title.replaceAll(' ', '_'))}'),
-              headers: const {'User-Agent': 'Spotifin/0.1 (personal use)'})
+              headers: kMetaUserAgent)
           .timeout(const Duration(seconds: 8));
+      if (r.statusCode == 429) {
+        _wikiPauseUntil = DateTime.now().add(const Duration(hours: 1));
+      }
       if (r.statusCode != 200) return null;
       final j = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
       final img = ((j['originalimage'] ?? j['thumbnail']) as Map?)?['source']
@@ -282,9 +335,13 @@ class ArtistInfoService {
       final data = ((jsonDecode(res.body)['data'] as List?) ?? const [])
           .cast<Map<String, dynamic>>();
       if (data.isEmpty) return null;
-      final a = data.firstWhere(
-          (e) => _fold(e['name'] as String? ?? '') == _fold(name),
-          orElse: () => data.first);
+      // Só aceita o artista com o mesmo nome: pegar o primeiro resultado
+      // trazia fotos de outros artistas.
+      final want = _fold(name);
+      final a = data.cast<Map<String, dynamic>?>().firstWhere(
+          (e) => _fold(e!['name'] as String? ?? '') == want,
+          orElse: () => null);
+      if (a == null) return const {'nomatch': true};
       return {
         'picture': (a['picture_xl'] ?? a['picture_big']) as String?,
         'fans': a['nb_fan'] as int?,
@@ -303,8 +360,14 @@ class ArtistInfoService {
           .timeout(const Duration(seconds: 8));
       if (res.statusCode != 200) return null;
       final list = (jsonDecode(res.body)['artists'] as List?) ?? const [];
-      if (list.isEmpty) return null;
-      final a = list.first as Map<String, dynamic>;
+      if (list.isEmpty) return const {'nomatch': true};
+      final want = _fold(name);
+      final a = list.cast<Map<String, dynamic>?>().firstWhere(
+          (e) =>
+              _fold(e!['strArtist'] as String? ?? '') == want ||
+              _fold(e['strArtistAlternate'] as String? ?? '') == want,
+          orElse: () => null);
+      if (a == null) return const {'nomatch': true};
       String? s(String f) {
         final v = a[f];
         return v is String && v.isNotEmpty ? v : null;
@@ -336,6 +399,10 @@ class LastFmService {
   static final instance = LastFmService._();
 
   static const prefKey = 'lastfm_key';
+
+  /// Presente no mapa quando os números são só um ranking (Deezer), não
+  /// reproduções: servem para ordenar, mas não são exibidos.
+  static const rankOnly = '\u0000rank';
   static const lbPref = 'meta_lb_token';
   final _http = GuardedClient();
   final _mem = <String, Map<String, int>>{};
@@ -351,7 +418,7 @@ class LastFmService {
   Future<String> key() async =>
       (await SharedPreferences.getInstance()).getString(prefKey) ?? '';
 
-  static const _ua = {'User-Agent': 'Spotifin/0.1 (personal use)'};
+  static const _ua = kMetaUserAgent;
 
   Future<Map<String, String>> _lbHeaders() async {
     final t = (await SharedPreferences.getInstance()).getString(lbPref) ?? '';
@@ -377,6 +444,9 @@ class LastFmService {
     }
     final apiKey = await key();
     var m = apiKey.isEmpty ? null : await _lastFm(artist, apiKey);
+    // Deezer (sem chave) antes do ListenBrainz: o MusicBrainz limita muito
+    // as requisições e deixava "Mais ouvidas" em ordem alfabética.
+    if (m == null || m.isEmpty) m = await _deezerTop(artist);
     if (m == null || m.isEmpty) m = await _listenBrainz(artist);
     if (m == null || m.isEmpty) return null;
     await sp.setString('gp_$k',
@@ -405,6 +475,40 @@ class LastFmService {
         final c = int.tryParse('${t['playcount']}') ?? 0;
         if (n.isNotEmpty && c > (m[n] ?? 0)) m[n] = c;
       }
+      return m;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Ranking de popularidade do Deezer (campo `rank`) das faixas do artista.
+  Future<Map<String, int>?> _deezerTop(String artist) async {
+    try {
+      final r = await _http
+          .get(Uri.https('api.deezer.com', '/search/artist',
+              {'q': artist, 'limit': '5'}))
+          .timeout(const Duration(seconds: 8));
+      if (r.statusCode != 200) return null;
+      final data = ((jsonDecode(r.body)['data'] as List?) ?? const [])
+          .cast<Map<String, dynamic>>();
+      final want = norm(artist);
+      final a = data.cast<Map<String, dynamic>?>().firstWhere(
+          (e) => norm((e!['name'] as String?) ?? '') == want,
+          orElse: () => null);
+      if (a == null) return null;
+      final res = await _http
+          .get(Uri.https('api.deezer.com', '/artist/${a['id']}/top',
+              {'limit': '100'}))
+          .timeout(const Duration(seconds: 8));
+      if (res.statusCode != 200) return null;
+      final m = <String, int>{};
+      for (final t in ((jsonDecode(res.body)['data'] as List?) ?? const [])
+          .cast<Map<String, dynamic>>()) {
+        final n = norm((t['title'] as String?) ?? '');
+        final c = (t['rank'] as num?)?.toInt() ?? 0;
+        if (n.isNotEmpty && c > (m[n] ?? 0)) m[n] = c;
+      }
+      if (m.isNotEmpty) m[rankOnly] = 1;
       return m;
     } catch (_) {
       return null;
@@ -451,7 +555,7 @@ class LastFmService {
 /// Testa cada fonte de metadados e devolve um relatório curto.
 Future<String> diagnoseMetadata() async {
   final c = GuardedClient();
-  const ua = {'User-Agent': 'Spotifin/0.1 (personal use)'};
+  const ua = kMetaUserAgent;
   Future<String> t(String label, Uri u, [Map<String, String>? h]) async {
     try {
       final r = await c.get(u, headers: h).timeout(const Duration(seconds: 10));

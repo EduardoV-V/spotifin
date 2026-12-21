@@ -15,6 +15,7 @@ import '../../widgets/context_menu.dart';
 import '../../widgets/cover.dart';
 import '../../widgets/devices_sheet.dart';
 import '../artists/artist_page.dart';
+import '../../widgets/keyboard.dart';
 
 class NowPlayingPage extends StatefulWidget {
   const NowPlayingPage({super.key});
@@ -610,6 +611,7 @@ void _showSleepTimer(BuildContext context, PlayerService p) {
     }
   }
 
+  dismissKeyboard();
   showModalBottomSheet(
     context: context,
     useRootNavigator: true,
@@ -646,6 +648,7 @@ void _showSleepTimer(BuildContext context, PlayerService p) {
 
 void showQueueSheet(BuildContext context) {
   final p = AppScope.of(context).player;
+  dismissKeyboard();
   showModalBottomSheet(
     context: context,
     useRootNavigator: true,

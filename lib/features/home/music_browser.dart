@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../../app/app_scope.dart';
 import '../../app/theme.dart';
+import '../../core/jellyfin/jellyfin_client.dart';
 import '../../core/jellyfin/models.dart';
 import '../../widgets/cover.dart';
 import '../../widgets/smooth_scroll.dart';
 import '../../widgets/track_tile.dart';
+import '../../widgets/fast_scroller.dart';
 
 /// Todas as músicas do servidor, em lista ou ícones; carrega por páginas.
 class MusicBrowser extends StatefulWidget {
@@ -18,6 +20,8 @@ class _MusicBrowserState extends State<MusicBrowser> {
   final _items = <Track>[];
   int _total = 1;
   bool _busy = false;
+  bool _loaded = false;
+  String? _error;
   bool _grid = false;
   bool _init = false;
   late final AppScope _scope;
@@ -32,11 +36,26 @@ class _MusicBrowserState extends State<MusicBrowser> {
     _scroll.addListener(() {
       if (_scroll.position.extentAfter < 800) _more();
     });
+    _scope.conn.addListener(_onConn);
     _more();
+  }
+
+  /// Mostrando só o que está no aparelho (sem servidor).
+  bool _localOnly = false;
+
+  /// A conexão voltou: troca o erro/lista local pela lista do servidor.
+  void _onConn() {
+    if (!mounted || !_scope.conn.online) return;
+    if (_error != null || _localOnly) {
+      _items.clear();
+      _localOnly = false;
+      _retry();
+    }
   }
 
   @override
   void dispose() {
+    _scope.conn.removeListener(_onConn);
     _scroll.dispose();
     super.dispose();
   }
@@ -51,14 +70,61 @@ class _MusicBrowserState extends State<MusicBrowser> {
       setState(() {
         _items.addAll(p.items);
         _total = p.total;
+        _loaded = true;
+        _error = null;
       });
-    } catch (_) {
+    } catch (e) {
+      // Antes o erro era engolido e o carregamento girava para sempre.
+      if (_items.isEmpty) {
+        final net = JellyfinClient.isNetworkError(e) ||
+            _scope.client.offlineForced;
+        // Sem servidor: mostra o que é tocável neste aparelho.
+        final local = net ? _scope.downloads.completedTracks : const <Track>[];
+        if (local.isNotEmpty) {
+          _items.addAll(local);
+          _localOnly = true;
+        } else {
+          _error = net
+              ? 'Sem conexão com o servidor.'
+              : 'Não foi possível carregar as músicas.\n$e';
+        }
+      }
       _total = _items.length;
+      _loaded = true;
     } finally {
       _busy = false;
       if (mounted) setState(() {});
     }
   }
+
+  void _retry() {
+    setState(() {
+      _error = null;
+      _loaded = false;
+      _total = 1;
+    });
+    _more();
+  }
+
+  Widget _empty() => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(_error != null ? Icons.cloud_off : Icons.library_music_outlined,
+                size: 48, color: AppColors.textSecondary),
+            const SizedBox(height: 12),
+            Text(
+                _error ??
+                    'Nenhuma música visível para este usuário.\n'
+                        'Verifique no Jellyfin se ele tem acesso à biblioteca de músicas.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: AppColors.textSecondary)),
+            const SizedBox(height: 16),
+            OutlinedButton(
+                onPressed: _retry, child: const Text('Tentar de novo')),
+          ]),
+        ),
+      );
 
   void _play(int i) => _scope.player.playQueue(List.of(_items), i);
 
@@ -88,8 +154,11 @@ class _MusicBrowserState extends State<MusicBrowser> {
       ),
       Expanded(
         child: _items.isEmpty
-            ? const Center(child: CircularProgressIndicator())
-            : _grid
+            ? (_loaded ? _empty() : const Center(child: CircularProgressIndicator()))
+            : FastScroller(
+                controller: _scroll,
+                bottomInset: bottomReserve(context),
+                child: _grid
                 ? GridView.builder(
                     controller: _scroll,
                     gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
@@ -130,7 +199,7 @@ class _MusicBrowserState extends State<MusicBrowser> {
                     itemCount: _items.length,
                     itemBuilder: (_, i) =>
                         TrackTile(track: _items[i], onTap: () => _play(i)),
-                  ),
+                  )),
       ),
     ]);
   }

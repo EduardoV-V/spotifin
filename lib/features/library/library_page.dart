@@ -316,6 +316,7 @@ class _LibraryPageState extends State<LibraryPage> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
             child: TextField(
+              onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
               autofocus: true,
               onChanged: (v) => setState(() => _q = v),
               decoration: const InputDecoration(

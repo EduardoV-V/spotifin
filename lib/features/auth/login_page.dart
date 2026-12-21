@@ -4,6 +4,7 @@ import '../../app/account_actions.dart';
 import '../../app/app_scope.dart';
 import '../../core/jellyfin/jellyfin_client.dart';
 import '../../core/storage/session_store.dart';
+import '../../core/log/app_log.dart';
 
 class LoginPage extends StatefulWidget {
   final String? initialUrl;
@@ -42,6 +43,17 @@ class _LoginPageState extends State<LoginPage> {
       await applyAccount(scope, nav, s);
     } on JellyfinException catch (e) {
       if (mounted) setState(() => _error = e.message);
+    } on FormatException catch (e, st) {
+      AppLog.error(e, st, 'login');
+      if (mounted) {
+        setState(() => _error =
+            'Endereço inválido. Use algo como 192.168.1.10:8096 ou https://jellyfin.exemplo.com');
+      }
+    } catch (e, st) {
+      // Qualquer outra falha (resposta inesperada do servidor, armazenamento
+      // seguro, troca de conta) vira mensagem em vez de derrubar o app.
+      AppLog.error(e, st, 'login');
+      if (mounted) setState(() => _error = 'Falha ao conectar: $e');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

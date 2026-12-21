@@ -12,7 +12,10 @@ import '../sync/outbox.dart';
 class PlaylistsService extends ChangeNotifier {
   PlaylistsService(this._client, {OutboxService? outbox, ConnectivityService? conn})
       : _outbox = outbox,
-        _conn = conn;
+        _conn = conn {
+    // Inclui as operações otimistas em andamento, não só a fila offline.
+    _client.playlistPending = pendingFor;
+  }
 
   final JellyfinClient _client;
   final OutboxService? _outbox;
@@ -59,7 +62,12 @@ class PlaylistsService extends ChangeNotifier {
       }
       final remote = await _client.playlists();
       // Playlists criadas offline e ainda não enviadas continuam na lista.
-      _lists = [...remote, ...?_outbox?.pendingCreates()];
+      _lists = [
+        ...remote,
+        ...?_outbox?.pendingCreates(),
+        // Criadas agora há pouco, ainda aguardando o servidor.
+        ..._lists.where((p) => p.id.startsWith('pending-')),
+      ];
       notifyListeners();
       await _saveLists();
     } catch (_) {
@@ -77,8 +85,25 @@ class PlaylistsService extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// Operações otimistas ainda sendo confirmadas no servidor, por playlist.
+  final _inflight = <String, int>{};
+  final _chains = <String, Future<void>>{};
+
+  /// Erro de uma operação otimista que o servidor recusou (já desfeita
+  /// localmente). Ligado a um SnackBar global em main.dart.
+  void Function(String message)? onError;
+
+  /// Há alteração local desta playlist ainda não confirmada pelo servidor
+  /// (em andamento ou na fila offline): o cache local é a verdade.
+  bool pendingFor(String pid) =>
+      (_inflight[pid] ?? 0) > 0 || (_outbox?.hasPendingFor(pid) ?? false);
+
   /// Executa [op] no servidor; sem conexão (ou falha de rede) aplica [local]
   /// no cache, enfileira [type]/[data] no outbox e devolve null (sucesso).
+  ///
+  /// Com [optimistic], a mudança local é aplicada e a função retorna NA HORA;
+  /// o envio ao servidor continua em segundo plano (em ordem, por playlist) e,
+  /// se for recusado, a mudança é desfeita e [onError] avisa.
   Future<String?> _run(
     Future<void> Function() op,
     String type,
@@ -88,18 +113,20 @@ class PlaylistsService extends ChangeNotifier {
     bool needsCache = false,
   }) async {
     final pid = data['pid'] as String?;
+    if (pid != null && pid.startsWith('pending-')) {
+      return 'A playlist ainda está sendo criada. Tente de novo em instantes.';
+    }
     final queued = _outbox != null &&
         pid != null &&
-        (pid.startsWith('local-') || _outbox!.hasPendingFor(pid));
+        (pid.startsWith('local-') || _outbox.hasPendingFor(pid));
     if ((_online || _outbox == null) && !queued) {
-      // Otimista: aplica a mudança local antes de falar com o servidor e
-      // desfaz se ele recusar.
       final prevLists = _lists;
       final prevTracks =
           (optimistic && pid != null) ? await _client.cachedPlaylistTracks(pid) : null;
       final doOpt = optimistic && (!needsCache || prevTracks != null);
       if (doOpt) {
         await local();
+        if (pid != null) _inflight[pid] = (_inflight[pid] ?? 0) + 1;
         notifyListeners();
       }
       Future<void> undo() async {
@@ -112,29 +139,65 @@ class PlaylistsService extends ChangeNotifier {
         notifyListeners();
       }
 
-      try {
-        await op();
-        await refresh();
-        return null;
-      } on JellyfinException catch (e) {
-        await undo();
-        return e.message;
-      } catch (e) {
-        if (_outbox == null || !JellyfinClient.isNetworkError(e)) {
+      Future<String?> commit() async {
+        try {
+          await op();
+          return null;
+        } on JellyfinException catch (e) {
           await undo();
-          return 'Sem conexão com o servidor.';
-        }
-        if (doOpt) {
-          await _outbox!.enqueue(type, data);
-          notifyListeners();
+          return e.message;
+        } catch (e) {
+          if (_outbox == null || !JellyfinClient.isNetworkError(e)) {
+            await undo();
+            return 'Sem conexão com o servidor.';
+          }
+          if (doOpt) {
+            // Caiu a rede no meio: mantém a mudança local e reenvia depois.
+            await _outbox.enqueue(type, data);
+            return null;
+          }
+          await local();
+          await _outbox.enqueue(type, data);
           return null;
         }
       }
+
+      if (!doOpt) {
+        final err = await commit();
+        if (err == null) await refresh();
+        notifyListeners();
+        return err;
+      }
+
+      final key = pid ?? '';
+      final prev = _chains[key] ?? Future<void>.value();
+      final done = prev.then((_) async {
+        final err = await commit();
+        if (pid != null) {
+          final n = (_inflight[pid] ?? 1) - 1;
+          n <= 0 ? _inflight.remove(pid) : _inflight[pid] = n;
+        }
+        if (err != null) {
+          onError?.call(err);
+        } else if (pid != null && !pendingFor(pid)) {
+          // Atualiza o cache com o estado real (ids de entrada novos etc.).
+          try {
+            await _client.playlistTracks(pid);
+          } catch (_) {}
+        }
+        notifyListeners();
+        scheduleRefresh();
+      });
+      _chains[key] = done;
+      unawaited(done.whenComplete(() {
+        if (identical(_chains[key], done)) _chains.remove(key);
+      }));
+      return null;
     }
     await local();
     await _outbox!.enqueue(type, data);
     notifyListeners();
-    if (_online) unawaited(_outbox!.flush().then((_) => refresh()));
+    if (_online) unawaited(_outbox.flush().then((_) => refresh()));
     return null;
   }
 
@@ -152,17 +215,41 @@ class PlaylistsService extends ChangeNotifier {
     final n = name.trim();
     final ids = tracks.map((t) => t.id).toList();
     if (_online || _outbox == null) {
-      try {
-        await _client.createPlaylist(n, ids);
-        await refresh();
-        return null;
-      } on JellyfinException catch (e) {
-        return e.message;
-      } catch (e) {
-        if (_outbox == null || !JellyfinClient.isNetworkError(e)) {
-          return 'Sem conexão com o servidor.';
-        }
+      // Otimista: a playlist aparece na hora (id temporário) e é trocada pela
+      // real quando o servidor responder.
+      final temp = 'pending-${DateTime.now().microsecondsSinceEpoch}';
+      _lists = [..._lists, PlaylistInfo(temp, n, tracks.length)];
+      await _client.putPlaylistTracks(temp, tracks);
+      notifyListeners();
+      void dropTemp() {
+        _lists = _lists.where((p) => p.id != temp).toList();
       }
+
+      unawaited(() async {
+        try {
+          await _client.createPlaylist(n, ids);
+          dropTemp();
+          await refresh();
+        } on JellyfinException catch (e) {
+          dropTemp();
+          onError?.call('Não foi possível criar "$n": ${e.message}');
+        } catch (e) {
+          dropTemp();
+          if (_outbox != null && JellyfinClient.isNetworkError(e)) {
+            // Sem rede no meio do caminho: cria pela fila offline.
+            final t2 = 'local-${DateTime.now().millisecondsSinceEpoch}';
+            _lists = [..._lists, PlaylistInfo(t2, n, tracks.length)];
+            await _saveLists();
+            await _client.putPlaylistTracks(t2, tracks);
+            await _outbox.enqueue(
+                'pl_create', {'tempId': t2, 'name': n, 'trackIds': ids});
+          } else {
+            onError?.call('Não foi possível criar "$n".');
+          }
+        }
+        notifyListeners();
+      }());
+      return null;
     }
     final temp = 'local-${DateTime.now().millisecondsSinceEpoch}';
     _lists = [..._lists, PlaylistInfo(temp, n, tracks.length)];

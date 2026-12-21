@@ -66,18 +66,18 @@ class _ArtistPageState extends State<ArtistPage> {
 
   Future<void> _load() async {
     ArtistInfoService.instance.get(_name).then((v) {
-      if (mounted) setState(() => _info = v);
-    });
+      if (mounted && v != null) setState(() => _info = v);
+    }).catchError((_) {});
     SharedPreferences.getInstance().then((sp) {
       final f = sp.getStringList(_fKey) ?? const [];
       if (mounted) setState(() => _following = f.contains(_name.toLowerCase()));
     });
     _scope.client.artistImage(_name).then((u) {
       if (mounted && u != null) setState(() => _jf = u);
-    });
+    }).catchError((_) {});
     LastFmService.instance.topTracks(_name).then((m) {
       if (mounted && m != null) setState(() => _global = m);
-    });
+    }).catchError((_) {});
     try {
       var mine = await _scope.client.artistTracks(_name);
       if (mine.isEmpty) {
@@ -176,7 +176,11 @@ class _ArtistPageState extends State<ArtistPage> {
                     height: 52,
                     child: _info?.picture != null
                         ? NetImage(_info!.picture!, fit: BoxFit.cover)
-                        : Container(color: AppColors.elevated))),
+                        : _jf != null
+                            ? NetImage(_jf!,
+                                headers: _scope.client.authHeaders,
+                                fit: BoxFit.cover)
+                            : Container(color: AppColors.elevated))),
             const Positioned(
                 right: 0,
                 bottom: 0,
@@ -386,7 +390,9 @@ class _ArtistPageState extends State<ArtistPage> {
                   track: shown[i],
                   index: i,
                   wide: wide,
-                  global: _globalOf(shown[i]),
+                  global: _global.containsKey(LastFmService.rankOnly)
+                      ? 0
+                      : _globalOf(shown[i]),
                   onTap: () => _play(pop, i),
                 ),
                 childCount: shown.length,

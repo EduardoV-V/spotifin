@@ -1,5 +1,7 @@
 import 'core/cache/image_store.dart';
+import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:audio_session/audio_session.dart';
 import 'package:audio_service/audio_service.dart';
@@ -28,12 +30,29 @@ import 'core/jellyfin/models.dart';
 import 'core/jellyfin/library_watcher.dart';
 import 'core/storage/session_store.dart';
 import 'features/auth/login_page.dart';
+import 'core/log/app_log.dart';
 
 final messengerKey = GlobalKey<ScaffoldMessengerState>();
 final navKey = GlobalKey<NavigatorState>();
 
 Future<void> main() async {
+  // Captura qualquer exceção não tratada (antes só sumia ou derrubava o app
+  // sem deixar rastro no build de release).
+  runZonedGuarded(_main, (e, st) => AppLog.error(e, st, 'zone'));
+}
+
+Future<void> _main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await AppLog.init();
+  final prevOnError = FlutterError.onError;
+  FlutterError.onError = (d) {
+    AppLog.error(d.exception, d.stack, 'flutter');
+    prevOnError?.call(d);
+  };
+  PlatformDispatcher.instance.onError = (e, st) {
+    AppLog.error(e, st, 'platform');
+    return true;
+  };
   initAudioBackend();
   final client = JellyfinClient(
       deviceName: Platform.isAndroid
@@ -82,6 +101,8 @@ Future<void> main() async {
   final playlists = PlaylistsService(client, outbox: outbox, conn: conn);
   if (client.session != null) await playlists.switchUser();
   outbox.onFlushed = playlists.scheduleRefresh;
+  playlists.onError = (m) => messengerKey.currentState
+      ?.showSnackBar(SnackBar(content: Text(m)));
   client.offlineTracks = () {
     final seen = <String>{};
     return [
