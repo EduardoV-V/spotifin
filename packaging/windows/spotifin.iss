@@ -40,3 +40,5 @@ Name: "{autodesktop}\Spotifin"; Filename: "{app}\spotifin.exe"; Tasks: desktopic
 
 [Run]
 Filename: "{app}\spotifin.exe"; Description: "{cm:LaunchProgram,Spotifin}"; Flags: nowait postinstall skipifsilent
+; Self-update (/SILENT): reopen Spotifin when done.
+Filename: "{app}\spotifin.exe"; Flags: nowait; Check: WizardSilent

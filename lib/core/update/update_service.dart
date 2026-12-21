@@ -3,13 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/version.dart';
+import '../log/app_log.dart';
 import '../net/net_policy.dart';
 
 const _repo = 'EduardoV-V/spotifin';
@@ -49,6 +49,21 @@ class UpdateService {
     return false;
   }
 
+  /// Arquivo do release para este sistema: o instalador no Windows, o APK
+  /// universal no Android. No Linux não há atualização automática (abre a
+  /// página do release).
+  static String? pickAsset(List<String> names, String os) {
+    bool test(String n) => switch (os) {
+          'windows' => n.endsWith('_Setup.exe'),
+          'android' => n.startsWith('Spotifin_Android_v') && n.endsWith('.apk'),
+          _ => false,
+        };
+    for (final n in names) {
+      if (test(n)) return n;
+    }
+    return null;
+  }
+
   Future<UpdateInfo?> fetchLatest() async {
     if (NetPolicy.offline) throw 'modo offline';
     final res = await http.get(
@@ -63,20 +78,12 @@ class UpdateService {
     if (!isNewer(tag, appVersion)) return null;
     final assets = ((j['assets'] as List?) ?? const [])
         .cast<Map<String, dynamic>>();
+    final name = pickAsset(
+        [for (final a in assets) (a['name'] as String?) ?? ''],
+        Platform.operatingSystem);
     Map<String, dynamic>? pick;
-    bool Function(String) test;
-    if (Platform.isWindows) {
-      test = (n) => n.endsWith('_Setup.exe');
-    } else if (Platform.isAndroid) {
-      test = (n) => n.startsWith('Spotifin_Android_v') && n.endsWith('.apk');
-    } else {
-      test = (_) => false;
-    }
     for (final a in assets) {
-      if (test((a['name'] as String?) ?? '')) {
-        pick = a;
-        break;
-      }
+      if (a['name'] == name) pick = a;
     }
     String? sha;
     if (pick != null) {
@@ -103,12 +110,18 @@ class UpdateService {
     try {
       final sp = await SharedPreferences.getInstance();
       final now = DateTime.now().millisecondsSinceEpoch;
-      if (!manual && now - (sp.getInt(_kLast) ?? 0) < 6 * 3600 * 1000) return;
+      if (!manual && now - (sp.getInt(_kLast) ?? 0) < 6 * 3600 * 1000) {
+        AppLog.info('update: verificado há menos de 6 h');
+        return;
+      }
+      AppLog.info('update: verificando (${manual ? 'manual' : 'automática'})');
       UpdateInfo? u;
       try {
         u = await fetchLatest();
         await sp.setInt(_kLast, now);
+        AppLog.info('update: ${u == null ? 'em dia ($appVersion)' : 'nova versão ${u.version} (${u.assetName ?? 'sem instalador'})'}');
       } catch (e) {
+        AppLog.info('update: verificação falhou: $e');
         if (manual) _snack(ctx, 'Não foi possível verificar: $e');
         return;
       }
@@ -223,7 +236,7 @@ class UpdateService {
           mode: ProcessStartMode.detached);
       exit(0);
     } catch (e) {
-      debugPrint('update: $e');
+      AppLog.info('update: instalação falhou: $e');
       if (!cancelled && context.mounted) {
         Navigator.of(context, rootNavigator: true).pop();
         ScaffoldMessenger.of(context).showSnackBar(
