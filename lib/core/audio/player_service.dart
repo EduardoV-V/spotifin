@@ -819,8 +819,9 @@ class PlayerService extends ChangeNotifier {
     _refreshNext();
   }
 
+  /// Move da posição [oldP] para [newP] (posição final, já descontando o
+  /// item removido, como o `onReorderItem` entrega).
   void reorder(int oldP, int newP) {
-    if (newP > oldP) newP--;
     final item = _order.removeAt(oldP);
     _order.insert(newP, item);
     if (oldP == _pos) {

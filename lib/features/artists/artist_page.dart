@@ -376,7 +376,7 @@ class _ArtistPageState extends State<ArtistPage> {
                         colors: [Color(0x33000000), Color(0xCC000000)]),
                   ),
                 ),
-                Container(color: const Color(0xFF181818).withOpacity(1 - t)),
+                Container(color: const Color(0xFF181818).withValues(alpha: 1 - t)),
                 Positioned(
                   left: wide ? 24 : 16,
                   right: 24,

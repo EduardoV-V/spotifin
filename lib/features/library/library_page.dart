@@ -1,6 +1,5 @@
 import '../../widgets/net_image.dart';
 import '../../widgets/user_avatar.dart';
-import '../../widgets/download_badge.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/app_scope.dart';
@@ -306,7 +305,6 @@ class _LibraryPageState extends State<LibraryPage> {
 
   @override
   Widget build(BuildContext context) {
-    final user = _scope.client.session?.username ?? '';
     return SafeArea(
       bottom: false,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

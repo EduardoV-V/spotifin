@@ -322,8 +322,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
     }
   }
 
+  /// [to] é a posição final (semântica do `onReorderItem`).
   Future<void> _reorder(int from, int to) async {
-    if (to > from) to--;
     if (from == to) return;
     final t = _tracks[from];
     setState(() => _tracks.insert(to, _tracks.removeAt(from)));
@@ -686,7 +686,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
         0, (a, t) => a + (t.duration?.inSeconds ?? 0));
     final h = total ~/ 3600;
     final m = (total % 3600) ~/ 60;
-    final dur = h > 0 ? '${h}h ${m}min' : '${m} min';
+    final dur = h > 0 ? '${h}h ${m}min' : '$m min';
     return '${_tracks.length} músicas, $dur';
   }
 
@@ -1124,7 +1124,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                   else if (_sort == _Sort.custom && _q.trim().isEmpty)
                     SliverReorderableList(
                       itemCount: view.length,
-                      onReorder: _reorder,
+                      onReorderItem: _reorder,
                       itemBuilder: (_, i) {
                         final t = view[i];
                         return ReorderableDelayedDragStartListener(
@@ -1166,15 +1166,15 @@ extension on _PlaylistPageState {
       child: InkWell(
         borderRadius: BorderRadius.circular(6),
         onTap: () => _confirmStopMonitoring(m),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.sync, size: 15, color: AppColors.accent),
-          const SizedBox(width: 6),
+        child: const Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.sync, size: 15, color: AppColors.accent),
+          SizedBox(width: 6),
           Flexible(
             child: Text(
                 'Monitorada pelo SoulSync • confere a cada '
                 '${SoulSync.monitorHours} h',
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12.5, color: AppColors.accent)),
+                style: TextStyle(fontSize: 12.5, color: AppColors.accent)),
           ),
         ]),
       ),

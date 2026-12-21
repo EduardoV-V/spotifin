@@ -631,7 +631,7 @@ class _DotsState extends State<_Dots> with SingleTickerProviderStateMixin {
             height: 6,
             decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: Colors.white.withOpacity(0.3 +
+                color: Colors.white.withValues(alpha: 0.3 +
                     0.7 *
                         (((_c.value * 3 - i) % 3) < 1
                             ? 1 - ((_c.value * 3 - i) % 3)

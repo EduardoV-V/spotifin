@@ -52,7 +52,6 @@ class _SearchPageState extends State<SearchPage> {
 
   @override
   Widget build(BuildContext context) {
-    final user = AppScope.of(context).client.session?.username ?? '';
     final g = _genres;
     return SafeArea(
       bottom: false,
@@ -132,7 +131,7 @@ class _SearchPageState extends State<SearchPage> {
                         child: Transform.rotate(
                           angle: 0.4,
                           child: Icon(Icons.music_note,
-                              size: 70, color: Colors.black.withOpacity(0.22)),
+                              size: 70, color: Colors.black.withValues(alpha: 0.22)),
                         ),
                       ),
                       Padding(

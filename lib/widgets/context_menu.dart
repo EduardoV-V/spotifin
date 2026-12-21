@@ -103,10 +103,6 @@ class _MenuLayerState extends State<_MenuLayer> {
       List<MenuEntry> list) {
     final enabled = e.onTap != null || e.children != null;
     final color = enabled ? Colors.white : Colors.white38;
-    var y = top + 4;
-    for (var k = 0; k < i; k++) {
-      y += _kItemH + (list[k].divider ? 1 : 0);
-    }
     return MouseRegion(
       onEnter: (_) {
         if (!root) return;
@@ -400,6 +396,7 @@ List<MenuEntry> playlistEntries(BuildContext context, PlaylistInfo p,
     }),
     MenuEntry('Apagar playlist',
         icon: Icons.delete_outline, divider: true, onTap: () async {
+      final m = ScaffoldMessenger.maybeOf(context);
       final ok = await showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
@@ -415,7 +412,6 @@ List<MenuEntry> playlistEntries(BuildContext context, PlaylistInfo p,
         ),
       );
       if (ok != true) return;
-      final m = ScaffoldMessenger.maybeOf(context);
       onDeleted?.call();
       final err = await scope.playlists.delete(p.id);
       if (err != null) {

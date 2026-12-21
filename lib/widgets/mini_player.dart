@@ -7,7 +7,6 @@ import '../features/player/now_playing_page.dart';
 import '../core/cover_color.dart';
 import 'cover.dart';
 import 'devices_sheet.dart';
-import 'volume_control.dart';
 
 class MiniPlayer extends StatelessWidget {
   const MiniPlayer({super.key});

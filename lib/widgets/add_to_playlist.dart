@@ -77,6 +77,7 @@ Future<void> showAddToPlaylist(BuildContext context, List<Track> tracks) async {
 Future<String?> addToPlaylistChecked(
     BuildContext context, PlaylistInfo p, List<Track> tracks) async {
   final scope = AppScope.of(context);
+  final m = ScaffoldMessenger.maybeOf(context);
   var toAdd = tracks;
   try {
     final existing = ((await scope.client.cachedPlaylistTracks(p.id)) ??
@@ -118,7 +119,6 @@ Future<String?> addToPlaylistChecked(
     }
   } catch (_) {}
   // Otimista: confirma na hora e só avisa se o servidor recusar.
-  final m = ScaffoldMessenger.maybeOf(context);
   unawaited(scope.playlists.add(p.id, toAdd).then((err) {
     if (err != null) m?.showSnackBar(SnackBar(content: Text(err)));
   }));

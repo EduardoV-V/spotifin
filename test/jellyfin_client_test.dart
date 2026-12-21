@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import '../lib/core/jellyfin/jellyfin_client.dart';
-import '../lib/core/jellyfin/models.dart';
+import 'package:spotifin/core/jellyfin/jellyfin_client.dart';
+import 'package:spotifin/core/jellyfin/models.dart';
 
 void main() {
   test('normalizeUrl adiciona esquema e remove barra final', () {

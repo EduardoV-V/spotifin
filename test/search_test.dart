@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import '../lib/core/jellyfin/jellyfin_client.dart';
-import '../lib/core/jellyfin/models.dart';
+import 'package:spotifin/core/jellyfin/jellyfin_client.dart';
+import 'package:spotifin/core/jellyfin/models.dart';
 
 http.Response _json(Object o) => http.Response(jsonEncode(o), 200,
     headers: {'content-type': 'application/json; charset=utf-8'});

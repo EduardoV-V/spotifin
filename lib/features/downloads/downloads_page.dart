@@ -89,9 +89,9 @@ class _DownloadsPageState extends State<DownloadsPage> {
                       '${done.length} faixas • ${fmtBytes(d.usedBytes)} usados',
                       style: const TextStyle(color: AppColors.textSecondary)),
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                  child: const DownloadQualityPicker(),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  child: DownloadQualityPicker(),
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),

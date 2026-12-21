@@ -319,7 +319,7 @@ class _ImportPlaylistPageState extends State<ImportPlaylistPage> {
           onChanged:
               _busy ? null : (v) => setState(() => _monitor = v ?? false),
           title: const Text('Monitorar pelo SoulSync'),
-          subtitle: Text('Cria a playlist no Jellyfin, baixa o que falta e '
+          subtitle: const Text('Cria a playlist no Jellyfin, baixa o que falta e '
               'acompanha a origem a cada ${SoulSync.monitorHours} h, mesmo com o app fechado'),
         ),
         if (_monitor)

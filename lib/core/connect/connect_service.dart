@@ -66,7 +66,6 @@ class ConnectService extends ChangeNotifier with WidgetsBindingObserver {
   bool get transferring => _sw;
   bool _lastLocalPlaying = false;
   int _fails = 0;
-  int _n = 0;
   DateTime _grace = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastIngest = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastCaps = DateTime.fromMillisecondsSinceEpoch(0);
@@ -88,7 +87,6 @@ class ConnectService extends ChangeNotifier with WidgetsBindingObserver {
     _player.addListener(_onPlayer);
     _player.onMirrorControl = _control;
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      _n++;
       final every = _player.isMirror ? 2 : 4;
       final fresh =
           DateTime.now().difference(_lastIngest).inSeconds < every;

@@ -9,7 +9,6 @@ class PlaybackReporter {
 
   final PlayerService _player;
   final JellyfinClient _client;
-  Timer? _timer;
   String? _itemId;
   bool _started = false;
   bool _lastPlaying = false;
@@ -25,7 +24,7 @@ class PlaybackReporter {
 
   void attach() {
     _player.addListener(_sync);
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+    Timer.periodic(const Duration(seconds: 1), (_) {
       if (_started && _player.localLoaded && _player.localTrack?.id == _itemId) {
         _lastMs = _player.localPosition.inMilliseconds;
       }

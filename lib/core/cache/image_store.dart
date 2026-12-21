@@ -3,7 +3,6 @@ import '../net/net_policy.dart';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 /// Cache permanente de imagens em disco (capas, fotos de artistas), para o

@@ -178,7 +178,7 @@ class DownloadService extends ChangeNotifier {
   /// Evita que galeria/players do Android indexem a pasta de downloads.
   void _noMedia(Directory d) {
     try {
-      final f = File('${d.path}${_sep}.nomedia');
+      final f = File('${d.path}$_sep.nomedia');
       if (!f.existsSync()) f.createSync();
     } catch (_) {}
   }
@@ -275,7 +275,7 @@ class DownloadService extends ChangeNotifier {
     try {
       final d = Directory(path);
       await d.create(recursive: true);
-      final probe = File('${d.path}${_sep}.write_test');
+      final probe = File('${d.path}$_sep.write_test');
       await probe.writeAsString('ok');
       await probe.delete();
       _dir = d;

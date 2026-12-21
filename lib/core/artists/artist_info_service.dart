@@ -2,7 +2,6 @@ import 'dart:async';
 import '../net/net_policy.dart';
 import 'dart:convert';
 
-import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../cache/image_store.dart';

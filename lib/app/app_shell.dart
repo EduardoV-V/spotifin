@@ -10,7 +10,6 @@ import 'desktop_shell.dart';
 import '../features/home/home_page.dart';
 import '../features/library/library_page.dart';
 import '../features/search/search_page.dart';
-import '../features/settings/settings_page.dart';
 import '../features/create/create_sheet.dart';
 import '../widgets/mini_player.dart';
 import 'theme.dart';
@@ -75,103 +74,110 @@ class _AppShellState extends State<AppShell> {
     // O SnackBar é desenhado no Scaffold de fora (não no Navigator interno):
     // o tema precisa estar aqui para ele flutuar acima do mini player e da
     // barra inferior. Deslizar para baixo o descarta.
-    final snack = SnackBarThemeData(
+    const snack = SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         dismissDirection: DismissDirection.down,
         insetPadding: EdgeInsets.fromLTRB(12, 0, 12, reserve + 8));
     return Theme(
-      data: theme.copyWith(snackBarTheme: snack),
-      child: PopScope(
-      canPop: false,
-      onPopInvoked: (didPop) {
-        if (didPop) return;
-        final n = _nav.currentState;
-        if (n != null && n.canPop()) {
-          n.pop();
-        } else if (_index != 0) {
-          _select(0);
-        } else {
-          SystemNavigator.pop();
-        }
-      },
-      child: Scaffold(
-        body: Stack(children: [
-          Positioned.fill(
-            child: MediaQuery(
-              data: mq.copyWith(
-                  viewInsets: mq.viewInsets.copyWith(bottom: 0),
-                  // Teclado aberto: a barra some, então não reserva espaço.
-                  padding: mq.padding.copyWith(
-                      bottom: mq.padding.bottom +
-                          (mq.viewInsets.bottom > 0 ? 0 : reserve))),
-              child: KeyboardInset(
-                value: mq.viewInsets.bottom,
-                child: Theme(
-                data: theme.copyWith(
-                    snackBarTheme: snack),
-                child: Navigator(
-                  key: _nav,
-                  onGenerateRoute: (_) => MaterialPageRoute(
-                    builder: (_) => ValueListenableBuilder<int>(
-                      valueListenable: _tab,
-                      builder: (_, i, __) => IndexedStack(
-                          index: i,
-                          children: const [
-                            HomePage(),
-                            SearchPage(),
-                            LibraryPage()
-                          ]),
-                    ),
-                  ),
+        data: theme.copyWith(snackBarTheme: snack),
+        child: PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) {
+            if (didPop) return;
+            final n = _nav.currentState;
+            if (n != null && n.canPop()) {
+              n.pop();
+            } else if (_index != 0) {
+              _select(0);
+            } else {
+              SystemNavigator.pop();
+            }
+          },
+          child: Scaffold(
+            body: Stack(children: [
+              Positioned.fill(
+                child: MediaQuery(
+                  data: mq.copyWith(
+                      viewInsets: mq.viewInsets.copyWith(bottom: 0),
+                      // Teclado aberto: a barra some, então não reserva espaço.
+                      padding: mq.padding.copyWith(
+                          bottom: mq.padding.bottom +
+                              (mq.viewInsets.bottom > 0 ? 0 : reserve))),
+                  child: KeyboardInset(
+                      value: mq.viewInsets.bottom,
+                      child: Theme(
+                        data: theme.copyWith(snackBarTheme: snack),
+                        child: Navigator(
+                          key: _nav,
+                          onGenerateRoute: (_) => MaterialPageRoute(
+                            builder: (_) => ValueListenableBuilder<int>(
+                              valueListenable: _tab,
+                              builder: (_, i, __) => IndexedStack(
+                                  index: i,
+                                  children: const [
+                                    HomePage(),
+                                    SearchPage(),
+                                    LibraryPage()
+                                  ]),
+                            ),
+                          ),
+                        ),
+                      )),
                 ),
-              )),
-            ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            // Com o teclado aberto a barra subiria junto e cobriria os campos.
-            child: Offstage(
-            offstage: mq.viewInsets.bottom > 0,
-            child: Container(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Color(0x00000000),
-                      Color(0xB3000000),
-                      Color(0xF2000000)
-                    ],
-                    stops: [0, 0.35, 0.7]),
               ),
-              padding: const EdgeInsets.only(top: 16),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                ListenableBuilder(
-                  listenable: AppScope.of(context).conn,
-                  builder: (context, _) => AppScope.of(context).conn.offline
-                      ? Container(
-                          width: double.infinity,
-                          color: const Color(0xFF282828),
-                          padding: const EdgeInsets.symmetric(vertical: 3),
-                          child: const Text('Offline • só músicas baixadas',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                  fontSize: 11, color: Colors.white70)))
-                      : const SizedBox.shrink(),
-                ),
-                const MiniPlayer(),
-                _NavBar(
-                    index: _index,
-                    onSelect: _select,
-                    onCreate: () => showCreateSheet(context)),
-              ]),
-            ),
-          )),
-        ]),
-      ),
-    ));
+              Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  // Com o teclado aberto a barra subiria junto e cobriria os campos.
+                  child: Offstage(
+                    offstage: mq.viewInsets.bottom > 0,
+                    child: Container(
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Color(0x00000000),
+                              Color(0xB3000000),
+                              Color(0xF2000000)
+                            ],
+                            stops: [
+                              0,
+                              0.35,
+                              0.7
+                            ]),
+                      ),
+                      padding: const EdgeInsets.only(top: 16),
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        ListenableBuilder(
+                          listenable: AppScope.of(context).conn,
+                          builder: (context, _) => AppScope.of(context)
+                                  .conn
+                                  .offline
+                              ? Container(
+                                  width: double.infinity,
+                                  color: const Color(0xFF282828),
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 3),
+                                  child: const Text(
+                                      'Offline • só músicas baixadas',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                          fontSize: 11, color: Colors.white70)))
+                              : const SizedBox.shrink(),
+                        ),
+                        const MiniPlayer(),
+                        _NavBar(
+                            index: _index,
+                            onSelect: _select,
+                            onCreate: () => showCreateSheet(context)),
+                      ]),
+                    ),
+                  )),
+            ]),
+          ),
+        ));
   }
 
   @override
@@ -239,67 +245,4 @@ class _NavBar extends StatelessWidget {
           _it(Icons.add, Icons.add, 'Criar', false, onCreate),
         ]),
       );
-}
-
-class _Sidebar extends StatelessWidget {
-  final int index;
-  final ValueChanged<int> onSelect;
-  const _Sidebar({required this.index, required this.onSelect});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 240,
-      color: AppColors.sidebar,
-      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Padding(
-          padding: EdgeInsets.fromLTRB(16, 8, 16, 24),
-          child: Text('Spotifin',
-              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
-        ),
-        for (var i = 0; i < _AppShellState._items.length; i++)
-          _SidebarItem(
-            icon: index == i
-                ? _AppShellState._items[i].$2
-                : _AppShellState._items[i].$1,
-            label: _AppShellState._items[i].$3,
-            selected: index == i,
-            onTap: () => onSelect(i),
-          ),
-        const Spacer(),
-        _SidebarItem(
-          icon: Icons.settings_outlined,
-          label: 'Configurações',
-          selected: false,
-          onTap: () => openSettings(context),
-        ),
-      ]),
-    );
-  }
-}
-
-class _SidebarItem extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-  const _SidebarItem(
-      {required this.icon,
-      required this.label,
-      required this.selected,
-      required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final color = selected ? Colors.white : AppColors.textSecondary;
-    return ListTile(
-      dense: true,
-      leading: Icon(icon, color: color),
-      title: Text(label,
-          style: TextStyle(color: color, fontWeight: FontWeight.w500)),
-      onTap: onTap,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-    );
-  }
 }

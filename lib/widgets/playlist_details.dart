@@ -127,8 +127,10 @@ class _DetailsState extends State<_Details> {
         }
         scope.client.clearPreview(widget.id);
       }
-      if (mounted) Navigator.pop(
+      if (mounted) {
+        Navigator.pop(
             context, PlaylistEdit(outName, _img != null, localCover: localCover));
+      }
     } catch (e) {
       if (mounted) {
         setState(() {

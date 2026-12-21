@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import '../lib/core/jellyfin/models.dart';
+import 'package:spotifin/core/jellyfin/models.dart';
 
 void main() {
   test('Track serializa e restaura (fila persistida)', () {

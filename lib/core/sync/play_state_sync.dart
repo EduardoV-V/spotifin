@@ -23,7 +23,6 @@ class PlayStateSync extends ChangeNotifier with WidgetsBindingObserver {
   int _localStamp = 0;
   int _n = 0;
   bool _running = false;
-  bool _foreground = true;
   bool _busy = false;
   int _applying = 0;
 
@@ -210,11 +209,8 @@ class PlayStateSync extends ChangeNotifier with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!_running) return;
     if (state == AppLifecycleState.paused) {
-      _foreground = false;
       _debounce?.cancel();
       if (_player.queueLength > 0 && _player.playing) unawaited(_push());
-    } else if (state == AppLifecycleState.resumed) {
-      _foreground = true;
     }
   }
 }

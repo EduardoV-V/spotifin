@@ -836,7 +836,7 @@ class _QueueSheetState extends State<_QueueSheet> {
                 ),
                 SliverReorderableList(
                   itemCount: count,
-                  onReorder: (a, b) => p.reorder(a + base, b + base),
+                  onReorderItem: (a, b) => p.reorder(a + base, b + base),
                   itemBuilder: (ctx, i) {
                     final o = i + base;
                     final t = p.trackAtOrder(o);

@@ -52,7 +52,7 @@ class _AlbumPageState extends State<AlbumPage> {
               topInset: MediaQuery.paddingOf(context).top + 56,
               bottomInset: bottomReserve(context),
               child: CustomScrollView(controller: _sc, slivers: [
-              SliverAppBar(pinned: true, backgroundColor: const Color(0xFF181818)),
+              const SliverAppBar(pinned: true, backgroundColor: Color(0xFF181818)),
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),

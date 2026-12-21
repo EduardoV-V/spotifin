@@ -4,9 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../lib/core/downloads/download_service.dart';
-import '../lib/core/jellyfin/jellyfin_client.dart';
-import '../lib/core/jellyfin/models.dart';
+import 'package:spotifin/core/downloads/download_service.dart';
+import 'package:spotifin/core/jellyfin/jellyfin_client.dart';
+import 'package:spotifin/core/jellyfin/models.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

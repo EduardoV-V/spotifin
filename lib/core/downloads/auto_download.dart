@@ -12,7 +12,6 @@ class AutoDownload extends ChangeNotifier {
 
   final Set<String> _ids = {};
   AppScope? _scope;
-  Timer? _timer;
   bool _busy = false;
 
   bool enabled(String id) => _ids.contains(id);
@@ -26,7 +25,7 @@ class AutoDownload extends ChangeNotifier {
       notifyListeners();
     } catch (_) {}
     scope.reload.addListener(sync);
-    _timer = Timer.periodic(const Duration(minutes: 10), (_) => sync());
+    Timer.periodic(const Duration(minutes: 10), (_) => sync());
     unawaited(sync());
   }
 
