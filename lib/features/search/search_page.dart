@@ -382,12 +382,41 @@ class _MobileSearchPageState extends State<MobileSearchPage> {
         final tracks = res[0] as List<RemoteTrack>;
         final artists = res[1] as List<RemoteArtist>;
         final seen = <String>{};
-        final missing = [
+        var missing = [
           for (final t in tracks)
             if (TrackMatcher.find(t, local) == null &&
                 seen.add(TrackMatcher.key(t)))
               t
         ];
+        // O Jellyfin busca só pelo nome da faixa ("black pearl jam" não acha
+        // "Black"). Confere pelo título o que o SoulSync achou: o que já está
+        // no servidor vira faixa normal (tocável) em vez de "fora do servidor".
+        final client = AppScope.of(context).client;
+        final titles = {
+          for (final t in missing.take(12)) TrackMatcher.bare(t.title).toLowerCase()
+        }.take(8);
+        final found = <Track>[];
+        await Future.wait(titles.map((ti) async {
+          try {
+            found.addAll(await client.searchTracks(ti, limit: 20));
+          } catch (_) {}
+        }));
+        if (!mounted || _ctrl.text.trim() != q) return;
+        final onServer = <Track>[];
+        final still = <RemoteTrack>[];
+        for (final t in missing) {
+          final hit = TrackMatcher.find(t, found);
+          if (hit == null) {
+            still.add(t);
+          } else if (!onServer.any((x) => x.id == hit.id) &&
+              !_tracks.any((x) => x.id == hit.id)) {
+            onServer.add(hit);
+          }
+        }
+        missing = still;
+        if (onServer.isNotEmpty) {
+          setState(() => _tracks = [..._tracks, ...onServer]);
+        }
         // Artista do catálogo só se o nome bate e ele não está no servidor.
         RemoteArtist? ra;
         if (artists.isNotEmpty &&
