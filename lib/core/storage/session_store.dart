@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -121,29 +122,40 @@ class _Secure {
   const _Secure();
   static const _s = FlutterSecureStorage();
   static bool _broken = false;
-  static const _t = Duration(seconds: 3);
+
+  /// Em partida a frio o keystore do Android pode levar vários segundos para
+  /// responder. Demora não é defeito: só desistimos do cofre se ele lançar
+  /// erro de verdade. Antes, 3 s de espera marcavam o cofre como quebrado e a
+  /// sessão "sumia" (tela de login) mesmo com os dados intactos.
+  static const _t = Duration(seconds: 20);
+
+  Future<T?> _run<T>(Future<T> Function() op) async {
+    if (_broken) return null;
+    try {
+      return await op().timeout(_t);
+    } on TimeoutException catch (e) {
+      // Travado nesta chamada, mas não quebrado: tenta de novo na próxima.
+      debugPrint('secure storage lento: $e');
+      return null;
+    } catch (e) {
+      debugPrint('secure storage indisponível, usando arquivo local: $e');
+      _broken = true;
+      return null;
+    }
+  }
 
   Future<String?> read({required String key}) async {
     if (!_broken) {
-      try {
-        return await _s.read(key: key).timeout(_t);
-      } catch (e) {
-        debugPrint('secure storage indisponível, usando arquivo local: $e');
-        _broken = true;
-      }
+      final v = await _run(() => _s.read(key: key));
+      if (!_broken) return v;
     }
     return (await SharedPreferences.getInstance()).getString('sec_$key');
   }
 
   Future<void> write({required String key, required String? value}) async {
     if (!_broken) {
-      try {
-        await _s.write(key: key, value: value).timeout(_t);
-        return;
-      } catch (e) {
-        debugPrint('secure storage indisponível, usando arquivo local: $e');
-        _broken = true;
-      }
+      await _run(() => _s.write(key: key, value: value));
+      if (!_broken) return;
     }
     final sp = await SharedPreferences.getInstance();
     value == null ? await sp.remove('sec_$key') : await sp.setString('sec_$key', value);
@@ -151,12 +163,8 @@ class _Secure {
 
   Future<void> delete({required String key}) async {
     if (!_broken) {
-      try {
-        await _s.delete(key: key).timeout(_t);
-        return;
-      } catch (_) {
-        _broken = true;
-      }
+      await _run(() => _s.delete(key: key));
+      if (!_broken) return;
     }
     await (await SharedPreferences.getInstance()).remove('sec_$key');
   }
