@@ -15,6 +15,7 @@ import '../../widgets/download_quality_picker.dart';
 import '../downloads/downloads_page.dart';
 import '../auth/login_page.dart';
 import '../../core/log/app_log.dart';
+import '../soulsync/soulsync_settings.dart';
 
 void openSettings(BuildContext context) {
   Navigator.of(context)
@@ -250,6 +251,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 );
               },
             ),
+            const SoulSyncSettings(),
             const _MetaKeys(),
             const SizedBox(height: 8),
             ListTile(

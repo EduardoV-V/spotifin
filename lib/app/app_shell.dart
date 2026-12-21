@@ -100,8 +100,10 @@ class _AppShellState extends State<AppShell> {
             child: MediaQuery(
               data: mq.copyWith(
                   viewInsets: mq.viewInsets.copyWith(bottom: 0),
-                  padding: mq.padding
-                      .copyWith(bottom: mq.padding.bottom + reserve)),
+                  // Teclado aberto: a barra some, então não reserva espaço.
+                  padding: mq.padding.copyWith(
+                      bottom: mq.padding.bottom +
+                          (mq.viewInsets.bottom > 0 ? 0 : reserve))),
               child: KeyboardInset(
                 value: mq.viewInsets.bottom,
                 child: Theme(
@@ -129,6 +131,9 @@ class _AppShellState extends State<AppShell> {
             left: 0,
             right: 0,
             bottom: 0,
+            // Com o teclado aberto a barra subiria junto e cobriria os campos.
+            child: Offstage(
+            offstage: mq.viewInsets.bottom > 0,
             child: Container(
               decoration: const BoxDecoration(
                 gradient: LinearGradient(
@@ -163,7 +168,7 @@ class _AppShellState extends State<AppShell> {
                     onCreate: () => showCreateSheet(context)),
               ]),
             ),
-          ),
+          )),
         ]),
       ),
     ));

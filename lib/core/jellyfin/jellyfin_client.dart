@@ -896,6 +896,31 @@ class JellyfinClient {
 
   static const apiKeyPref = 'jellyfin_api_key';
 
+  /// Pede ao Jellyfin para reescanear as bibliotecas (para achar arquivos
+  /// que o SoulSync acabou de baixar). Exige admin: tenta a sessão e depois
+  /// a chave de API das configurações. Devolve false se não teve permissão.
+  Future<bool> refreshLibrary() async {
+    final s = _requireSession();
+    final uri = Uri.parse('${s.serverUrl}/Library/Refresh');
+    try {
+      var res = await _http
+          .post(uri, headers: authHeaders)
+          .timeout(const Duration(seconds: 15));
+      if (res.statusCode == 401 || res.statusCode == 403) {
+        final key = (await SharedPreferences.getInstance())
+            .getString(apiKeyPref)
+            ?.trim();
+        if (key == null || key.isEmpty) return false;
+        res = await _http
+            .post(uri, headers: {'Authorization': _authHeader(s.deviceId, key)})
+            .timeout(const Duration(seconds: 15));
+      }
+      return res.statusCode >= 200 && res.statusCode < 300;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> uploadPlaylistImage(
       String id, List<int> bytes, String mime) async {
     final s = _requireSession();

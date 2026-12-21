@@ -15,6 +15,8 @@ import 'add_to_playlist.dart';
 import 'cover.dart';
 import 'playlist_cover.dart';
 import 'keyboard.dart';
+import '../core/soulsync/soulsync.dart';
+import '../core/soulsync/server_downloads.dart';
 
 class MenuEntry {
   final IconData? icon;
@@ -424,6 +426,55 @@ List<MenuEntry> playlistEntries(BuildContext context, PlaylistInfo p,
 }
 
 bool _mobile(BuildContext c) => MediaQuery.sizeOf(c).width < 800;
+
+/// Menu de uma música que NÃO está no servidor (vinda do SoulSync).
+void showRemoteTrackMenu(BuildContext context, Offset pos, RemoteTrack t) {
+  final scope = AppScope.of(context);
+  final sd = ServerDownloads.instance;
+  final cur = sd.forTrack(t);
+  final busy = cur != null && cur.active;
+  final e = <MenuEntry>[
+    MenuEntry(busy ? cur.label : 'Baixar no servidor',
+        icon: Icons.cloud_download_outlined,
+        onTap: busy
+            ? null
+            : () {
+                sd.request(t);
+                _toast(context, 'Pedido enviado ao SoulSync');
+              }),
+    MenuEntry('Adicionar à playlist', icon: Icons.add, children: [
+      for (final p in scope.playlists.playlists)
+        MenuEntry(p.name, icon: Icons.queue_music, onTap: () {
+          // Baixa já; entra na playlist quando chegar ao Jellyfin.
+          sd.request(t, playlistId: p.id, playlistName: p.name);
+          _toast(context, 'Baixando no servidor; entra em "${p.name}" ao chegar');
+        }),
+    ]),
+    MenuEntry('Ir para o artista', icon: Icons.person_outline, onTap: () {
+      Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => ArtistPage(name: t.artist.split(',').first.trim())));
+    }),
+    MenuEntry('Copiar nome', icon: Icons.ios_share, onTap: () {
+      Clipboard.setData(ClipboardData(text: t.query));
+      _toast(context, 'Nome copiado');
+    }),
+  ];
+  if (_mobile(context)) {
+    showSheetEntries(
+        context,
+        _SheetHeader(
+            cover: t.image == null
+                ? const Icon(Icons.cloud_outlined)
+                : ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: NetImage(t.image!, fit: BoxFit.cover)),
+            title: t.title,
+            sub: '${t.artist} • não está no servidor'),
+        e);
+  } else {
+    showMenuEntries(context, pos, e);
+  }
+}
 
 void showTrackMenu(BuildContext context, Offset pos, Track t,
     {VoidCallback? onRemove}) {

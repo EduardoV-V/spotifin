@@ -19,6 +19,8 @@ import '../../widgets/track_tile.dart';
 import '../downloads/downloads_page.dart';
 import '../playlists/playlists_page.dart';
 import '../settings/settings_page.dart';
+import '../../core/soulsync/soulsync.dart';
+import '../soulsync/mix_page.dart';
 import '../../widgets/fast_scroller.dart';
 
 class HomePage extends StatefulWidget {
@@ -45,6 +47,7 @@ class _HomePageState extends State<HomePage> {
     _scope.reload.addListener(_reload);
     _wasOnline = _scope.conn.online;
     _scope.conn.addListener(_onConn);
+    SoulSync.instance.addListener(_loadMixes);
     _load();
   }
 
@@ -61,12 +64,29 @@ class _HomePageState extends State<HomePage> {
   void dispose() {
     _scope.reload.removeListener(_reload);
     _scope.conn.removeListener(_onConn);
+    SoulSync.instance.removeListener(_loadMixes);
     super.dispose();
   }
 
   void _reload() => _load(force: true);
 
+  /// Mixes do SoulSync (Daily Mix etc.), se configurado.
+  List<SoulMix> _soulMixes = const [];
+
+  Future<void> _loadMixes() async {
+    final ss = SoulSync.instance;
+    if (!ss.configured) {
+      if (_soulMixes.isNotEmpty) setState(() => _soulMixes = const []);
+      return;
+    }
+    try {
+      final m = await ss.mixes();
+      if (mounted) setState(() => _soulMixes = m);
+    } catch (_) {}
+  }
+
   Future<void> _load({bool force = false}) async {
+    _loadMixes();
     setState(() {
       _loading = _feed == null;
       _error = null;
@@ -312,6 +332,20 @@ class _HomePageState extends State<HomePage> {
         builder: (context, _) =>
             _shortcuts(context, lists, wide ? 4 : 2, RecentStore.instance.items),
       ),
+      if (_soulMixes.isNotEmpty) ...[
+        _title('Feito para você'),
+        _row(card, [
+          for (final m in _soulMixes)
+            _CardItem(
+              size: card,
+              title: m.name,
+              subtitle: m.blurb.isEmpty ? '${m.count} músicas' : m.blurb,
+              image: MixCover(m, size: card),
+              onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => MixPage(mix: m))),
+            ),
+        ]),
+      ],
       if (lists.isNotEmpty) ...[
         Padding(
           padding: const EdgeInsets.fromLTRB(0, 22, 0, 8),
@@ -773,9 +807,14 @@ class _CardItem extends StatelessWidget {
           Text(title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
+              // Altura de linha fixa: fontes de fallback (CJK) são mais altas.
+              strutStyle: const StrutStyle(
+                  fontSize: 14, height: 1.25, forceStrutHeight: true),
               style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
           const SizedBox(height: 2),
           Text(subtitle,
+              strutStyle: const StrutStyle(
+                  fontSize: 12, height: 1.25, forceStrutHeight: true),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(

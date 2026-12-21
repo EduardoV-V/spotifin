@@ -31,6 +31,8 @@ import 'core/jellyfin/library_watcher.dart';
 import 'core/storage/session_store.dart';
 import 'features/auth/login_page.dart';
 import 'core/log/app_log.dart';
+import 'core/soulsync/soulsync.dart';
+import 'core/soulsync/server_downloads.dart';
 
 final messengerKey = GlobalKey<ScaffoldMessengerState>();
 final navKey = GlobalKey<NavigatorState>();
@@ -101,6 +103,11 @@ Future<void> _main() async {
   final playlists = PlaylistsService(client, outbox: outbox, conn: conn);
   if (client.session != null) await playlists.switchUser();
   outbox.onFlushed = playlists.scheduleRefresh;
+  await SoulSync.instance.load();
+  await (ServerDownloads(client, playlists)
+        ..onNotice = (m) => messengerKey.currentState
+            ?.showSnackBar(SnackBar(content: Text(m))))
+      .init();
   playlists.onError = (m) => messengerKey.currentState
       ?.showSnackBar(SnackBar(content: Text(m)));
   client.offlineTracks = () {

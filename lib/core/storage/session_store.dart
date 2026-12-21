@@ -10,6 +10,11 @@ import '../jellyfin/models.dart';
 class SessionStore {
   static const _s = _Secure();
 
+  /// Segredos de outros serviços (ex.: chave do SoulSync), no mesmo cofre.
+  static Future<String?> readSecret(String key) => _s.read(key: key);
+  static Future<void> writeSecret(String key, String? value) =>
+      _s.write(key: key, value: value);
+
   static Future<String> deviceId() async {
     var id = await _s.read(key: 'device_id');
     if (id == null) {

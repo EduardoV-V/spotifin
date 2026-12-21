@@ -16,6 +16,8 @@ import '../../widgets/track_tile.dart';
 import '../albums/album_page.dart';
 import '../artists/artist_page.dart';
 import '../settings/settings_page.dart';
+import '../../core/soulsync/soulsync.dart';
+import '../soulsync/remote_track_tile.dart';
 import 'desktop_search.dart';
 
 const _tileColors = [
@@ -247,6 +249,12 @@ class _MobileSearchPageState extends State<MobileSearchPage> {
   List<Track> _albums = const [];
   bool _loading = false;
   String _q = '';
+  // SoulSync: o que existe fora do servidor.
+  List<RemoteTrack> _remote = const [];
+  RemoteArtist? _rArtist;
+  Map<String, dynamic>? _link;
+  bool _remoteLoading = false;
+  Timer? _remoteDebounce;
 
   @override
   void initState() {
@@ -266,6 +274,7 @@ class _MobileSearchPageState extends State<MobileSearchPage> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _remoteDebounce?.cancel();
     _ctrl.dispose();
     super.dispose();
   }
@@ -292,10 +301,20 @@ class _MobileSearchPageState extends State<MobileSearchPage> {
         _artist = null;
         _albums = const [];
         _loading = false;
+        _remote = const [];
+        _rArtist = null;
+        _link = null;
       });
       return;
     }
-    setState(() => _loading = true);
+    if (SoulSync.looksLikeLink(q)) {
+      _resolveLink(q);
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _link = null;
+    });
     _debounce = Timer(const Duration(milliseconds: 300), () async {
       void show(List<Track> r, {required bool done}) {
         if (!mounted || _ctrl.text.trim() != q) return;
@@ -330,10 +349,167 @@ class _MobileSearchPageState extends State<MobileSearchPage> {
         final r = await AppScope.of(context).client.searchTracks(q,
             limit: 50, onPartial: (p) => show(p, done: false));
         show(r, done: true);
+        _searchRemote(q, r);
       } catch (_) {
         if (mounted) setState(() => _loading = false);
+        _searchRemote(q, const []);
       }
     });
+  }
+
+  /// Busca no SoulSync e mostra só o que NÃO está no servidor.
+  void _searchRemote(String q, List<Track> local) {
+    _remoteDebounce?.cancel();
+    final ss = SoulSync.instance;
+    if (!ss.configured || AppScope.of(context).conn.offline) {
+      if (_remote.isNotEmpty || _rArtist != null) {
+        setState(() {
+          _remote = const [];
+          _rArtist = null;
+        });
+      }
+      return;
+    }
+    _remoteDebounce = Timer(const Duration(milliseconds: 350), () async {
+      if (!mounted || _ctrl.text.trim() != q) return;
+      setState(() => _remoteLoading = true);
+      try {
+        final res = await Future.wait([
+          ss.searchTracks(q, limit: 25),
+          ss.searchArtists(q, limit: 1),
+        ]);
+        if (!mounted || _ctrl.text.trim() != q) return;
+        final tracks = res[0] as List<RemoteTrack>;
+        final artists = res[1] as List<RemoteArtist>;
+        final seen = <String>{};
+        final missing = [
+          for (final t in tracks)
+            if (TrackMatcher.find(t, local) == null &&
+                seen.add('${TrackMatcher.title(t.title)}|${TrackMatcher.artist(t.artist)}'))
+              t
+        ];
+        // Artista do catálogo só se o nome bate e ele não está no servidor.
+        RemoteArtist? ra;
+        if (artists.isNotEmpty &&
+            TrackMatcher.artist(artists.first.name) == TrackMatcher.artist(q) &&
+            (_artist == null ||
+                TrackMatcher.artist(_artist!) != TrackMatcher.artist(q))) {
+          ra = artists.first;
+        }
+        setState(() {
+          _remote = missing.take(10).toList();
+          _rArtist = ra;
+        });
+      } catch (_) {
+        // SoulSync fora do ar: a busca local continua valendo.
+      } finally {
+        if (mounted) setState(() => _remoteLoading = false);
+      }
+    });
+  }
+
+  Future<void> _resolveLink(String url) async {
+    if (!SoulSync.instance.configured) {
+      setState(() {
+        _link = {'error': 'Configure o SoulSync (Configurações) para usar links.'};
+        _loading = false;
+      });
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _link = null;
+      _tracks = const [];
+      _artist = null;
+      _albums = const [];
+      _remote = const [];
+      _rArtist = null;
+    });
+    Map<String, dynamic> r;
+    try {
+      r = await SoulSync.instance.resolveLink(url);
+    } catch (e) {
+      r = {'error': '$e'};
+    }
+    if (!mounted || _ctrl.text.trim() != url) return;
+    setState(() {
+      _link = {...r, 'url': url};
+      _loading = false;
+    });
+  }
+
+  Widget _linkCard() {
+    final l = _link!;
+    final err = l['error'];
+    if (err != null && l['title'] == null) {
+      return Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text('$err',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: AppColors.textSecondary)));
+    }
+    final kind = '${l['kind'] ?? ''}';
+    final lib = (l['library'] as Map?) ?? const {};
+    final owned = (lib['owned_tracks'] as num?)?.toInt() ?? 0;
+    final total = (lib['total_tracks'] as num?)?.toInt() ??
+        (l['total_tracks'] as num?)?.toInt() ??
+        0;
+    final actions = (l['actions'] as Map?) ?? const {};
+    final canDl = actions['download_now'] == true || actions['wishlist'] == true;
+    final kindPt = switch (kind) {
+      'album' => 'Álbum',
+      'track' => 'Música',
+      'playlist' => 'Playlist',
+      'artist' => 'Artista',
+      _ => kind,
+    };
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          RemoteCover(l['image_url'] as String?, size: 96),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${l['title'] ?? ''}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              Text('$kindPt • ${l['artist'] ?? ''}',
+                  style: const TextStyle(color: AppColors.textSecondary)),
+              if (total > 0)
+                Text('$owned de $total já no servidor',
+                    style: const TextStyle(color: AppColors.textSecondary)),
+            ]),
+          ),
+        ]),
+        const SizedBox(height: 16),
+        if (kind == 'playlist' && total == 0)
+          const Text(
+              'O SoulSync não conseguiu ler as faixas desta playlist '
+              '(o Spotify precisa estar autorizado nele). Importação de '
+              'playlists chega na próxima etapa.',
+              style: TextStyle(color: AppColors.textSecondary))
+        else if (canDl && (total == 0 || owned < total))
+          FilledButton.icon(
+            icon: const Icon(Icons.cloud_download_outlined),
+            label: Text(kind == 'track' ? 'Baixar no servidor' : 'Baixar faltantes no servidor'),
+            onPressed: () async {
+              final m = ScaffoldMessenger.of(context);
+              try {
+                await SoulSync.instance.downloadLink('${l['url']}');
+                m.showSnackBar(const SnackBar(
+                    content: Text('Enviado ao SoulSync; aparece no app quando chegar ao servidor')));
+              } catch (e) {
+                m.showSnackBar(SnackBar(content: Text('Falhou: $e')));
+              }
+            },
+          )
+        else if (total > 0)
+          const Text('Tudo já está no servidor.',
+              style: TextStyle(color: AppColors.accent)),
+      ]),
+    );
   }
 
   void _open(BuildContext context, _Rec r) async {
@@ -470,6 +646,7 @@ class _MobileSearchPageState extends State<MobileSearchPage> {
                 : ListenableBuilder(
                     listenable: fav,
                     builder: (context, _) => SmoothListView(children: [
+                      if (_link != null) _linkCard(),
                       if (_artist != null)
                         _row(_Rec('artist', _artist!, _artist!, '', '')),
                       for (final t in _tracks)
@@ -517,7 +694,50 @@ class _MobileSearchPageState extends State<MobileSearchPage> {
                                     artist: a.artist),
                               ),
                             )),
-                      if (!_loading && _tracks.isEmpty && _artist == null)
+                      if (_rArtist != null)
+                        InkWell(
+                          onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                              builder: (_) => ArtistPage(name: _rArtist!.name))),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                            child: Row(children: [
+                              RemoteCover(_rArtist!.image, size: 52, radius: 26),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(_rArtist!.name,
+                                          style: const TextStyle(
+                                              fontSize: 15, fontWeight: FontWeight.w500)),
+                                      const Text('Artista • não está no servidor',
+                                          style: TextStyle(
+                                              fontSize: 13,
+                                              color: AppColors.textSecondary)),
+                                    ]),
+                              ),
+                            ]),
+                          ),
+                        ),
+                      if (_remote.isNotEmpty) ...[
+                        const Padding(
+                          padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
+                          child: Text('Fora do servidor (SoulSync)',
+                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                        ),
+                        for (final t in _remote) RemoteTrackTile(t),
+                      ] else if (_remoteLoading)
+                        const Padding(
+                          padding: EdgeInsets.all(16),
+                          child: Center(
+                              child: SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(strokeWidth: 2))),
+                        ),
+                      if (!_loading && _tracks.isEmpty && _artist == null &&
+                          _remote.isEmpty && _rArtist == null && _link == null &&
+                          !_remoteLoading)
                         Padding(
                             padding: const EdgeInsets.all(32),
                             child: Center(

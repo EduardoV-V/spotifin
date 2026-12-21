@@ -12,6 +12,9 @@ import '../../core/jellyfin/models.dart';
 import '../../widgets/context_menu.dart';
 import '../../widgets/cover.dart';
 import '../../widgets/track_tile.dart';
+import '../../core/soulsync/soulsync.dart';
+import '../../core/soulsync/server_downloads.dart';
+import '../soulsync/remote_track_tile.dart';
 import '../../widgets/smooth_scroll.dart';
 
 String fmtPlays(int n) {
@@ -41,6 +44,10 @@ class _ArtistPageState extends State<ArtistPage> {
   bool _following = false;
   bool _bioOpen = false;
   bool _init = false;
+  // SoulSync: músicas do artista que não estão no servidor.
+  List<RemoteTrack>? _remote;
+  bool _remoteMore = false;
+  String? _ssPicture; // foto do SoulSync quando os metadados externos falham
   late final AppScope _scope;
 
   @override
@@ -89,6 +96,74 @@ class _ArtistPageState extends State<ArtistPage> {
     } catch (_) {
       if (mounted) setState(() => _tracks = const []);
     }
+    _loadRemote();
+  }
+
+  Future<void> _loadRemote() async {
+    final ss = SoulSync.instance;
+    if (!ss.configured || _scope.conn.offline) return;
+    ss.searchArtists(_name, limit: 1).then((a) {
+      if (mounted && a.isNotEmpty && a.first.image != null &&
+          TrackMatcher.artist(a.first.name) == TrackMatcher.artist(_name)) {
+        setState(() => _ssPicture = a.first.image);
+      }
+    }).catchError((_) {});
+    try {
+      final l = await ss.artistTracks(_name);
+      final mine = _tracks ?? const <Track>[];
+      if (!mounted) return;
+      setState(() => _remote =
+          [for (final t in l) if (TrackMatcher.find(t, mine) == null) t]);
+    } catch (_) {}
+  }
+
+  List<Widget> _remoteSlivers(bool wide) {
+    final r = _remote;
+    if (r == null || r.isEmpty) return const [];
+    final shown = _remoteMore ? r : r.take(8).toList();
+    final sd = ServerDownloads.instance;
+    return [
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(wide ? 24 : 16, 24, 8, 4),
+          child: Row(children: [
+            const Expanded(
+              child: Text('Fora do servidor',
+                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+            ),
+            TextButton.icon(
+              icon: const Icon(Icons.cloud_download_outlined, size: 18),
+              label: Text('Baixar todas (${r.length})'),
+              onPressed: () {
+                for (final t in r) {
+                  if (sd.forTrack(t) == null) sd.request(t);
+                }
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                    content: Text('${r.length} músicas pedidas ao SoulSync')));
+              },
+            ),
+          ]),
+        ),
+      ),
+      SliverList(
+        delegate: SliverChildBuilderDelegate(
+            (_, i) => RemoteTrackTile(shown[i]),
+            childCount: shown.length),
+      ),
+      if (r.length > 8)
+        SliverToBoxAdapter(
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: () => setState(() => _remoteMore = !_remoteMore),
+              child: Text(S.t(_remoteMore ? 'see_less' : 'see_more'),
+                  style: const TextStyle(
+                      color: AppColors.textSecondary,
+                      fontWeight: FontWeight.w700)),
+            ),
+          ),
+        ),
+    ];
   }
 
   Map<String, int> _global = const {};
@@ -174,8 +249,8 @@ class _ArtistPageState extends State<ArtistPage> {
                 child: SizedBox(
                     width: 52,
                     height: 52,
-                    child: _info?.picture != null
-                        ? NetImage(_info!.picture!, fit: BoxFit.cover)
+                    child: (_info?.picture ?? _ssPicture) != null
+                        ? NetImage((_info?.picture ?? _ssPicture)!, fit: BoxFit.cover)
                         : _jf != null
                             ? NetImage(_jf!,
                                 headers: _scope.client.authHeaders,
@@ -218,7 +293,7 @@ class _ArtistPageState extends State<ArtistPage> {
     final tracks = _tracks;
     final pop = _popular;
     final shown = pop.take(_more ? 10 : 5).toList();
-    final hero = _info?.heroOrPicture;
+    final hero = _info?.heroOrPicture ?? _ssPicture;
     final fans = _info?.fans;
     return Scaffold(
       body: LayoutBuilder(builder: (context, c) {
@@ -376,6 +451,7 @@ class _ArtistPageState extends State<ArtistPage> {
                     padding: EdgeInsets.all(32),
                     child: Center(child: CircularProgressIndicator())))
           else ...[
+            if (shown.isNotEmpty)
             SliverToBoxAdapter(
               child: Padding(
                 padding: EdgeInsets.fromLTRB(wide ? 24 : 16, 8, 16, 8),
@@ -411,6 +487,7 @@ class _ArtistPageState extends State<ArtistPage> {
                   ),
                 ),
               ),
+            ..._remoteSlivers(wide),
             if (_albums.isNotEmpty)
               SliverToBoxAdapter(child: _discography(wide)),
             if (_info?.bioFor(S.lang) != null)

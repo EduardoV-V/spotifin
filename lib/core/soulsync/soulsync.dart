@@ -1,0 +1,399 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../jellyfin/models.dart';
+import '../log/app_log.dart';
+import '../net/net_policy.dart';
+import '../storage/session_store.dart';
+
+/// Faixa vinda do SoulSync (catálogo externo: Deezer/iTunes/Spotify), que
+/// pode ou não existir no Jellyfin.
+class RemoteTrack {
+  final String id;
+  final String title;
+  final String artist;
+  final String album;
+  final Duration? duration;
+  final String? image;
+  final int popularity;
+
+  const RemoteTrack({
+    required this.id,
+    required this.title,
+    required this.artist,
+    this.album = '',
+    this.duration,
+    this.image,
+    this.popularity = 0,
+  });
+
+  /// `POST /api/v1/search/tracks`
+  factory RemoteTrack.fromSearch(Map<String, dynamic> j) {
+    final artists = (j['artists'] as List?)?.cast<Object?>() ?? const [];
+    final ms = (j['duration_ms'] as num?)?.toInt();
+    return RemoteTrack(
+      id: '${j['id'] ?? ''}',
+      title: (j['name'] ?? j['title'] ?? '') as String,
+      artist: artists.isNotEmpty
+          ? artists.map((a) => '$a').join(', ')
+          : (j['artist'] ?? '') as String,
+      album: (j['album'] ?? '') as String,
+      duration: ms == null || ms <= 0 ? null : Duration(milliseconds: ms),
+      image: j['image_url'] as String? ?? j['image'] as String?,
+      popularity: (j['popularity'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  /// Item de mix (`/api/player/discover-playlists/<key>`) ou de paradas.
+  factory RemoteTrack.fromSong(Map<String, dynamic> j, {String? base}) {
+    final ms = (j['duration_ms'] as num?)?.toInt();
+    var img = (j['image_url'] ?? j['image']) as String?;
+    if (img != null && img.startsWith('/') && base != null) img = '$base$img';
+    return RemoteTrack(
+      id: '${j['track_id'] ?? j['deezer_id'] ?? j['id'] ?? ''}',
+      title: (j['title'] ?? '') as String,
+      artist: (j['artist'] ?? '') as String,
+      album: (j['album'] ?? '') as String,
+      duration: ms == null || ms <= 0 ? null : Duration(milliseconds: ms),
+      image: img,
+    );
+  }
+
+  String get query => '$artist - $title';
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'artist': artist,
+        'album': album,
+        'ms': duration?.inMilliseconds,
+        'image': image,
+      };
+
+  factory RemoteTrack.fromJson(Map<String, dynamic> j) => RemoteTrack(
+        id: '${j['id'] ?? ''}',
+        title: (j['title'] ?? '') as String,
+        artist: (j['artist'] ?? '') as String,
+        album: (j['album'] ?? '') as String,
+        duration: j['ms'] == null
+            ? null
+            : Duration(milliseconds: (j['ms'] as num).toInt()),
+        image: j['image'] as String?,
+      );
+}
+
+class RemoteArtist {
+  final String id;
+  final String name;
+  final String? image;
+  final int followers;
+  const RemoteArtist(this.id, this.name, this.image, this.followers);
+}
+
+/// Mix pronto do SoulSync (Daily Mix, Flow, On Repeat…).
+class SoulMix {
+  final String key;
+  final String name;
+  final String blurb;
+  final String section;
+  final String sectionLabel;
+  final List<String> covers;
+  final int count;
+  const SoulMix(this.key, this.name, this.blurb, this.section,
+      this.sectionLabel, this.covers, this.count);
+}
+
+/// Estado de um pedido de download (`/api/v1/request/<id>`).
+enum RequestState { queued, searching, downloading, completed, notFound, failed }
+
+class SoulSyncException implements Exception {
+  final String message;
+  SoulSyncException(this.message);
+  @override
+  String toString() => message;
+}
+
+/// Compara faixas externas com as do Jellyfin.
+class TrackMatcher {
+  static String fold(String s) {
+    const from = 'áàâãäéèêëíìîïóòôõöúùûüçñ';
+    const to = 'aaaaaeeeeiiiiooooouuuucn';
+    var r = s.toLowerCase();
+    for (var i = 0; i < from.length; i++) {
+      r = r.replaceAll(from[i], to[i]);
+    }
+    return r;
+  }
+
+  /// Título sem versões/remasters/participações: "Hips Don't Lie (feat. X)
+  /// - Remastered 2009" → "hips dont lie".
+  static String title(String t) => fold(t)
+      .replaceAll(RegExp(r'\(.*?\)|\[.*?\]'), ' ')
+      .replaceAll(RegExp(r'\s-\s.*$'), ' ')
+      .replaceAll(RegExp(r'\b(feat|ft)\b.*$'), ' ')
+      .replaceAll(RegExp(r'[^a-z0-9]'), '');
+
+  /// Artista principal normalizado (sem "The", sem participações).
+  static String artist(String a) {
+    final first = a.split(RegExp(r',|;|&| feat\.? | ft\.? | x ', caseSensitive: false)).first;
+    return fold(first).replaceAll(RegExp(r'^the '), '').replaceAll(RegExp(r'[^a-z0-9]'), '');
+  }
+
+  static bool same(RemoteTrack r, Track t) {
+    if (title(r.title) != title(t.title)) return false;
+    final ra = artist(r.artist), ta = artist(t.artist);
+    if (ra.isEmpty || ta.isEmpty) return true;
+    return ra == ta || ta.contains(ra) || ra.contains(ta);
+  }
+
+  /// A faixa do Jellyfin que corresponde a [r], se houver.
+  static Track? find(RemoteTrack r, Iterable<Track> library) {
+    for (final t in library) {
+      if (same(r, t)) return t;
+    }
+    return null;
+  }
+}
+
+/// Cliente do SoulSync (download para o servidor, descoberta, links).
+/// Configurado em Configurações; a chave fica no armazenamento seguro.
+class SoulSync extends ChangeNotifier {
+  SoulSync._();
+  static final instance = SoulSync._();
+
+  static const _urlPref = 'soulsync_url';
+  static const _keySecret = 'soulsync_key';
+
+  final _http = GuardedClient();
+  String _base = '';
+  String _key = '';
+  bool _loaded = false;
+
+  bool get configured => _base.isNotEmpty && _key.isNotEmpty;
+  String get url => _base;
+
+  Future<void> load() async {
+    if (_loaded) return;
+    _loaded = true;
+    final sp = await SharedPreferences.getInstance();
+    _base = sp.getString(_urlPref) ?? '';
+    _key = await SessionStore.readSecret(_keySecret) ?? '';
+    notifyListeners();
+  }
+
+  /// "192.168.1.10" → "http://192.168.1.10:8008" (porta padrão do SoulSync).
+  static String normalizeUrl(String input) {
+    var u = input.trim();
+    if (u.isEmpty) return '';
+    if (!u.startsWith('http://') && !u.startsWith('https://')) u = 'http://$u';
+    while (u.endsWith('/')) {
+      u = u.substring(0, u.length - 1);
+    }
+    final p = Uri.tryParse(u);
+    // https sem porta: quase sempre atrás de um proxy reverso (443).
+    if (p != null && p.host.isNotEmpty && !p.hasPort && p.scheme == 'http') {
+      u = p.replace(port: 8008).toString();
+      while (u.endsWith('/')) {
+        u = u.substring(0, u.length - 1);
+      }
+    }
+    return u;
+  }
+
+  /// Testa e salva. Devolve null se ok, ou a mensagem de erro.
+  Future<String?> configure(String url, String key) async {
+    final base = normalizeUrl(url);
+    final k = key.trim();
+    if (base.isEmpty && k.isEmpty) {
+      await _save('', '');
+      return null;
+    }
+    if (base.isEmpty || k.isEmpty) return 'Informe o endereço e a chave.';
+    try {
+      final r = await _http
+          .get(Uri.parse('$base/api/v1/system/status'),
+              headers: {'Authorization': 'Bearer $k'})
+          .timeout(const Duration(seconds: 8));
+      if (r.statusCode == 401 || r.statusCode == 403) {
+        return 'Chave recusada pelo SoulSync (HTTP ${r.statusCode}).';
+      }
+      if (r.statusCode != 200) return 'SoulSync respondeu HTTP ${r.statusCode}.';
+    } catch (e) {
+      return 'Não foi possível conectar em $base ($e).';
+    }
+    await _save(base, k);
+    return null;
+  }
+
+  Future<void> _save(String base, String key) async {
+    final sp = await SharedPreferences.getInstance();
+    base.isEmpty ? await sp.remove(_urlPref) : await sp.setString(_urlPref, base);
+    await SessionStore.writeSecret(_keySecret, key.isEmpty ? null : key);
+    _base = base;
+    _key = key;
+    notifyListeners();
+  }
+
+  Map<String, String> get headers => {'Authorization': 'Bearer $_key'};
+
+  Future<dynamic> _call(String method, String path,
+      {Object? body, Duration timeout = const Duration(seconds: 20)}) async {
+    if (!configured) throw SoulSyncException('SoulSync não configurado.');
+    final uri = Uri.parse('$_base$path');
+    final h = {...headers, if (body != null) 'Content-Type': 'application/json'};
+    final http.Response r;
+    try {
+      r = await (method == 'GET'
+              ? _http.get(uri, headers: h)
+              : _http.post(uri, headers: h, body: jsonEncode(body ?? {})))
+          .timeout(timeout);
+    } catch (e) {
+      throw SoulSyncException('SoulSync inacessível: $e');
+    }
+    dynamic j;
+    try {
+      j = jsonDecode(utf8.decode(r.bodyBytes));
+    } catch (_) {
+      throw SoulSyncException('Resposta inválida do SoulSync (HTTP ${r.statusCode}).');
+    }
+    if (r.statusCode >= 400) {
+      final err = j is Map ? (j['error'] is Map ? j['error']['message'] : j['error']) : null;
+      throw SoulSyncException('${err ?? 'Erro'} (HTTP ${r.statusCode})');
+    }
+    // /api/v1 usa o envelope {success, data, error}; as rotas web, não.
+    if (j is Map && j.containsKey('data') && j.containsKey('success')) return j['data'];
+    return j;
+  }
+
+  // ── Busca ─────────────────────────────────────────────────────────────
+
+  Future<List<RemoteTrack>> searchTracks(String q, {int limit = 30}) async {
+    final d = await _call('POST', '/api/v1/search/tracks',
+        body: {'query': q, 'limit': limit.clamp(1, 50)});
+    return [
+      for (final t in ((d['tracks'] as List?) ?? const []))
+        RemoteTrack.fromSearch((t as Map).cast<String, dynamic>())
+    ];
+  }
+
+  Future<List<RemoteArtist>> searchArtists(String q, {int limit = 5}) async {
+    final d = await _call('POST', '/api/v1/search/artists',
+        body: {'query': q, 'limit': limit});
+    return [
+      for (final a in ((d['artists'] as List?) ?? const []))
+        RemoteArtist('${a['id']}', '${a['name']}', a['image_url'] as String?,
+            (a['followers'] as num?)?.toInt() ?? 0)
+    ];
+  }
+
+  /// Faixas populares do artista no catálogo externo (sem duplicatas de
+  /// título: a mesma música aparece em várias coletâneas).
+  Future<List<RemoteTrack>> artistTracks(String artist) async {
+    final l = await searchTracks(artist, limit: 50);
+    final want = TrackMatcher.artist(artist);
+    final seen = <String>{};
+    final out = <RemoteTrack>[];
+    for (final t in l..sort((a, b) => b.popularity.compareTo(a.popularity))) {
+      final a = TrackMatcher.artist(t.artist);
+      if (a != want && !a.contains(want)) continue;
+      if (seen.add(TrackMatcher.title(t.title))) out.add(t);
+    }
+    return out;
+  }
+
+  // ── Download no servidor ──────────────────────────────────────────────
+
+  /// Pede ao SoulSync que busque e baixe a faixa. Devolve o id do pedido.
+  Future<String> request(RemoteTrack t) async {
+    final d = await _call('POST', '/api/v1/request', body: {
+      'query': t.query,
+      'title': t.title,
+      'artist': t.artist,
+      if (t.duration != null) 'duration_ms': t.duration!.inMilliseconds,
+    });
+    final id = (d is Map ? d['request_id'] : null) as String?;
+    if (id == null) throw SoulSyncException('SoulSync não devolveu o pedido.');
+    AppLog.info('soulsync: pedido ${t.query}');
+    return id;
+  }
+
+  Future<(RequestState, String?)> requestStatus(String id) async {
+    final d = await _call('GET', '/api/v1/request/$id') as Map;
+    final s = '${d['status']}';
+    final st = switch (s) {
+      'queued' => RequestState.queued,
+      'searching' => RequestState.searching,
+      'downloading' => RequestState.downloading,
+      'completed' => RequestState.completed,
+      'not_found' => RequestState.notFound,
+      _ => RequestState.failed,
+    };
+    return (st, d['error'] as String?);
+  }
+
+  // ── Descoberta (mixes) ────────────────────────────────────────────────
+
+  Future<List<SoulMix>> mixes() async {
+    final d = await _call('GET', '/api/player/discover-playlists') as Map;
+    final out = <SoulMix>[];
+    for (final s in ((d['sections'] as List?) ?? const [])) {
+      for (final p in ((s['playlists'] as List?) ?? const [])) {
+        out.add(SoulMix(
+          '${p['key']}',
+          '${p['name']}',
+          '${p['blurb'] ?? ''}',
+          '${s['id']}',
+          '${s['label']}',
+          [
+            for (final c in ((p['cover_tiles'] as List?) ?? const []))
+              '$c'.startsWith('/') ? '$_base$c' : '$c'
+          ],
+          (p['track_count'] as num?)?.toInt() ?? 0,
+        ));
+      }
+    }
+    return out;
+  }
+
+  Future<List<RemoteTrack>> mixTracks(String key) async {
+    final d = await _call('GET', '/api/player/discover-playlists/$key') as Map;
+    final p = (d['playlist'] ?? d) as Map;
+    return [
+      for (final s in ((p['songs'] as List?) ?? const []))
+        RemoteTrack.fromSong((s as Map).cast<String, dynamic>(), base: _base)
+    ];
+  }
+
+  /// Top músicas do país (Deezer/Apple), com indicação do que já existe.
+  Future<List<RemoteTrack>> charts({String region = 'br'}) async {
+    final d = await _call('GET', '/api/discover/charts?kind=songs&region=$region',
+        timeout: const Duration(seconds: 40)) as Map;
+    return [
+      for (final r in ((d['rows'] as List?) ?? const []))
+        RemoteTrack.fromSong((r as Map).cast<String, dynamic>(), base: _base)
+    ];
+  }
+
+  // ── Links externos ────────────────────────────────────────────────────
+
+  Future<Map<String, dynamic>> resolveLink(String url) async =>
+      ((await _call('POST', '/api/v1/links/resolve',
+              body: {'url': url}, timeout: const Duration(seconds: 40))) as Map)
+          .cast<String, dynamic>();
+
+  /// Baixa tudo o que o link aponta (faixa ou álbum) no servidor.
+  Future<void> downloadLink(String url) =>
+      _call('POST', '/api/links/action', body: {'action': 'download', 'url': url});
+
+  static bool looksLikeLink(String s) => RegExp(
+          r'^https?://(open\.spotify\.com|spotify\.link|music\.apple\.com|'
+          r'(www\.)?deezer\.com|deezer\.page\.link|(www\.|listen\.)?tidal\.com|'
+          r'(music\.)?youtube\.com|youtu\.be|soundcloud\.com|[\w-]+\.bandcamp\.com|'
+          r'(www\.)?qobuz\.com|song\.link|album\.link)',
+          caseSensitive: false)
+      .hasMatch(s.trim());
+}
