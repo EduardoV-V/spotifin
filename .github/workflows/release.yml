@@ -8,6 +8,11 @@ on:
 permissions:
   contents: write
 
+# Mesma versão usada no desenvolvimento: a "stable" mais nova pode quebrar o
+# build (a 3.50 falhou no Android). Atualize aqui junto com o Flutter local.
+env:
+  FLUTTER_VERSION: '3.47.7'
+
 jobs:
   meta:
     runs-on: ubuntu-latest
@@ -36,6 +41,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
       - run: flutter pub get
       - run: flutter build windows --release
@@ -84,12 +90,13 @@ jobs:
         if: matrix.flutter_arch == 'x64'
         with:
           channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
       # A action não encontra o SDK para ARM64; nele o Flutter vem do git.
       - name: Flutter SDK (ARM64)
         if: matrix.flutter_arch == 'arm64'
         run: |
-          git clone --depth 1 -b stable https://github.com/flutter/flutter.git "$HOME/flutter"
+          git clone --depth 1 -b "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$HOME/flutter"
           echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
           "$HOME/flutter/bin/flutter" --version
           "$HOME/flutter/bin/flutter" precache --linux
@@ -118,6 +125,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
       - run: flutter pub get
       - name: Signing key (optional)
