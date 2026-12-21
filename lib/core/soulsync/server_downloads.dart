@@ -37,9 +37,10 @@ class ServerDownload {
 
   String get label => switch (state) {
         ServerDlState.requesting => 'Enviando pedido…',
-        ServerDlState.searching => 'Procurando no Soulseek…',
+        ServerDlState.searching =>
+          error == null ? 'Na fila do SoulSync…' : 'Tentando de novo: $error',
         ServerDlState.downloading => 'Baixando no servidor…',
-        ServerDlState.importing => 'Aguardando o Jellyfin…',
+        ServerDlState.importing => 'Na biblioteca; aguardando o Jellyfin…',
         ServerDlState.done => playlistName == null
             ? 'No servidor'
             : 'No servidor • adicionada a "$playlistName"',
@@ -75,9 +76,13 @@ class ServerDownload {
   }
 }
 
-/// Fila de downloads no servidor. Otimista: o item aparece na hora; o app
-/// acompanha o SoulSync e, quando a faixa aparece no Jellyfin, a insere na
-/// playlist pedida. Persistida (continua depois de fechar o app).
+/// Fila de downloads no servidor. Otimista: o item aparece na hora.
+///
+/// O trabalho é do SoulSync: a faixa vai para a wishlist dele, que baixa,
+/// etiqueta, arquiva na biblioteca e pede ao Jellyfin para escanear. O app só
+/// acompanha (wishlist → transferência → biblioteca do SoulSync → Jellyfin) e,
+/// quando a faixa aparece no Jellyfin, a insere na playlist pedida.
+/// Persistida (continua depois de fechar o app).
 class ServerDownloads extends ChangeNotifier {
   ServerDownloads(this._client, this._playlists) {
     instance = this;
@@ -93,10 +98,14 @@ class ServerDownloads extends ChangeNotifier {
 
   static const _pref = 'server_downloads_v1';
   static const _importWindow = Duration(minutes: 45);
+  /// O SoulSync agenda o scan do Jellyfin sozinho; só insiste depois disso.
+  static const _scanNudge = Duration(minutes: 10);
   Timer? _timer;
   bool _ticking = false;
   DateTime _lastScan = DateTime(0);
-  String? _lastScanResult = '';
+  /// Rodadas seguidas em que a faixa não estava nem na wishlist nem na
+  /// biblioteca do SoulSync (não persistido).
+  final _missing = <ServerDownload, int>{};
 
   SoulSync get _ss => SoulSync.instance;
 
@@ -143,7 +152,9 @@ class ServerDownloads extends ChangeNotifier {
     items.add(d);
     _changed();
     try {
-      d.requestId = await _ss.request(t);
+      final started = await _ss.queueDownload(t);
+      // 'wishlist': falta disparar o lote (havia outro rodando).
+      d.requestId = started ? 'started' : 'wishlist';
       d.state = ServerDlState.searching;
     } catch (e) {
       d.state = ServerDlState.failed;
@@ -188,8 +199,35 @@ class ServerDownloads extends ChangeNotifier {
     if (_ticking || !_ss.configured) return;
     _ticking = true;
     try {
-      for (final d in List.of(items.where((d) => d.active))) {
-        await _step(d);
+      final act = List.of(items.where((d) => d.active));
+      // Uma leitura da wishlist e das transferências por rodada, para todos.
+      Map<String, ({String? reason, int retries})>? wl;
+      String? tr;
+      if (act.any((d) => d.state != ServerDlState.importing)) {
+        try {
+          wl = await _ss.wishlist();
+          tr = await _ss.transfers();
+        } catch (_) {
+          return; // SoulSync fora do ar: tenta na próxima rodada
+        }
+      }
+      // Na wishlist, mas o lote não começou (havia outro rodando): dispara
+      // todas juntas num lote só.
+      final waiting = [
+        for (final d in act)
+          if (d.requestId == 'wishlist' && (wl?.containsKey(d.track.id) ?? false)) d
+      ];
+      if (waiting.isNotEmpty) {
+        try {
+          if (await _ss.startWishlist([for (final d in waiting) d.track.id])) {
+            for (final d in waiting) {
+              d.requestId = 'started';
+            }
+          }
+        } catch (_) {}
+      }
+      for (final d in act) {
+        await _step(d, wl, tr);
       }
     } finally {
       _ticking = false;
@@ -197,58 +235,61 @@ class ServerDownloads extends ChangeNotifier {
     }
   }
 
-  Future<void> _step(ServerDownload d) async {
+  Future<void> _step(ServerDownload d,
+      Map<String, ({String? reason, int retries})>? wl, String? tr) async {
     final before = d.state;
+    final beforeErr = d.error;
     if (d.state == ServerDlState.importing) {
-      // Repete o pedido de varredura (limitado a 1 a cada 2 min) até a faixa
-      // aparecer: um scan que começou antes do arquivo chegar não a vê.
-      await _maybeScan();
       await _findInLibrary(d);
-    } else if (d.requestId != null) {
-      try {
-        final (st, err) = await _ss.requestStatus(d.requestId!);
-        switch (st) {
-          case RequestState.queued:
-          case RequestState.searching:
-            d.state = ServerDlState.searching;
-          case RequestState.downloading:
-            d.state = ServerDlState.downloading;
-          case RequestState.completed:
-            d.state = ServerDlState.importing;
-            d.doneAt = DateTime.now();
-            await _maybeScan();
-          case RequestState.notFound:
-            d.state = ServerDlState.failed;
-            d.error = 'Não encontrada no Soulseek';
-          case RequestState.failed:
-            d.state = ServerDlState.failed;
-            d.error = err ?? 'Download falhou no servidor';
+    } else if (wl != null) {
+      final w = wl[d.track.id];
+      if (w != null) {
+        _missing.remove(d);
+        final t = TrackMatcher.fold(d.track.title);
+        d.state = tr != null && t.isNotEmpty && tr.contains(t)
+            ? ServerDlState.downloading
+            : ServerDlState.searching;
+        // Falhou uma vez: o SoulSync tenta de novo sozinho; só mostra o motivo.
+        d.error = w.retries > 0 ? w.reason : null;
+      } else {
+        // Saiu da wishlist: ou foi arquivada na biblioteca, ou alguém a tirou.
+        var filed = false;
+        try {
+          filed = await _ss.inLibrary(d.track);
+        } catch (_) {
+          return;
         }
-      } on SoulSyncException catch (e) {
-        // O SoulSync esquece pedidos antigos (404 depois de reiniciar):
-        // segue procurando a faixa no Jellyfin por um tempo.
-        if ('$e'.contains('404')) {
+        if (filed) {
+          _missing.remove(d);
           d.state = ServerDlState.importing;
-          d.doneAt ??= DateTime.now();
+          d.error = null;
+          d.doneAt = DateTime.now();
+          await _findInLibrary(d);
+        } else if ((_missing[d] = (_missing[d] ?? 0) + 1) >= 15) {
+          _missing.remove(d);
+          d.state = ServerDlState.failed;
+          d.error = 'Saiu da wishlist do SoulSync sem ser baixada';
         }
       }
     }
     if (d.state == ServerDlState.failed && before != ServerDlState.failed) {
       onNotice?.call('"${d.track.title}": ${d.error}');
     }
-    if (before != d.state) _changed();
+    if (before != d.state || beforeErr != d.error) _changed();
   }
 
-  /// O Jellyfin só vê o arquivo depois de escanear a pasta.
-  Future<void> _maybeScan() async {
-    if (DateTime.now().difference(_lastScan).inMinutes < 2) return;
+  /// O SoulSync pede o scan ao Jellyfin depois de arquivar a faixa. Se ela
+  /// demorar a aparecer, pede de novo por ele; o Jellyfin direto (chave de
+  /// API nas configurações) só se o SoulSync recusar.
+  Future<void> _nudgeScan() async {
+    if (DateTime.now().difference(_lastScan) < _scanNudge) return;
     _lastScan = DateTime.now();
-    final r = await _client.refreshLibrary();
-    if (r != _lastScanResult) {
-      _lastScanResult = r;
-      AppLog.info(r == null
-          ? 'jellyfin: varredura da biblioteca pedida'
-          : 'jellyfin: varredura recusada ($r)');
+    try {
+      await _ss.requestScan('Spotifin: download aguardando o Jellyfin');
+      AppLog.info('soulsync: scan do servidor de mídia pedido');
+    } catch (e) {
+      final r = await _client.refreshLibrary();
+      AppLog.info('soulsync: scan recusado ($e); Jellyfin direto: ${r ?? 'ok'}');
     }
   }
 
@@ -262,10 +303,10 @@ class ServerDownloads extends ChangeNotifier {
       final since = DateTime.now().difference(d.doneAt ?? d.created);
       if (since > _importWindow) {
         d.state = ServerDlState.failed;
-        d.error = 'Baixada, mas não apareceu no Jellyfin '
-            '(confira se a pasta do SoulSync está na biblioteca)';
-      } else if (since.inMinutes >= 3) {
-        await _maybeScan();
+        d.error = 'Está na biblioteca do SoulSync, mas não apareceu no '
+            'Jellyfin (confira se a pasta dele está na biblioteca do Jellyfin)';
+      } else if (since >= _scanNudge) {
+        await _nudgeScan();
       }
       return;
     }

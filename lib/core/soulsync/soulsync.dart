@@ -107,9 +107,6 @@ class SoulMix {
       this.sectionLabel, this.covers, this.count);
 }
 
-/// Estado de um pedido de download (`/api/v1/request/<id>`).
-enum RequestState { queued, searching, downloading, completed, notFound, failed }
-
 class SoulSyncException implements Exception {
   final String message;
   SoulSyncException(this.message);
@@ -143,9 +140,11 @@ class TrackMatcher {
     return fold(first).replaceAll(RegExp(r'^the '), '').replaceAll(RegExp(r'[^a-z0-9]'), '');
   }
 
-  static bool same(RemoteTrack r, Track t) {
-    if (title(r.title) != title(t.title)) return false;
-    final ra = artist(r.artist), ta = artist(t.artist);
+  static bool same(RemoteTrack r, Track t) =>
+      title(r.title) == title(t.title) && sameArtist(r.artist, t.artist);
+
+  static bool sameArtist(String a, String b) {
+    final ra = artist(a), ta = artist(b);
     if (ra.isEmpty || ta.isEmpty) return true;
     return ra == ta || ta.contains(ra) || ra.contains(ta);
   }
@@ -307,33 +306,81 @@ class SoulSync extends ChangeNotifier {
 
   // ── Download no servidor ──────────────────────────────────────────────
 
-  /// Pede ao SoulSync que busque e baixe a faixa. Devolve o id do pedido.
-  Future<String> request(RemoteTrack t) async {
-    final d = await _call('POST', '/api/v1/request', body: {
-      'query': t.query,
-      'title': t.title,
-      'artist': t.artist,
-      if (t.duration != null) 'duration_ms': t.duration!.inMilliseconds,
+  /// Põe a faixa na wishlist do SoulSync e dispara o download dela. Esse é o
+  /// caminho completo do SoulSync: baixa, etiqueta, arquiva na biblioteca e
+  /// pede ao servidor de mídia (Jellyfin) para escanear. Devolve se o
+  /// download começou agora (false: já há um lote rodando; o SoulSync pega a
+  /// faixa na próxima rodada, ou [startWishlist] de novo).
+  Future<bool> queueDownload(RemoteTrack t) async {
+    await _call('POST', '/api/links/action', body: {
+      'action': 'download',
+      'item': {
+        'kind': 'track',
+        'source': 'deezer',
+        'id': t.id,
+        'title': t.title,
+        'artist': t.artist,
+        'album': t.album.isEmpty ? t.title : t.album,
+        if (t.duration != null) 'duration_ms': t.duration!.inMilliseconds,
+        if (t.image != null) 'image_url': t.image,
+      },
     });
-    final id = (d is Map ? d['request_id'] : null) as String?;
-    if (id == null) throw SoulSyncException('SoulSync não devolveu o pedido.');
-    AppLog.info('soulsync: pedido ${t.query}');
-    return id;
+    AppLog.info('soulsync: wishlist ${t.query}');
+    return startWishlist([t.id]);
   }
 
-  Future<(RequestState, String?)> requestStatus(String id) async {
-    final d = await _call('GET', '/api/v1/request/$id') as Map;
-    final s = '${d['status']}';
-    final st = switch (s) {
-      'queued' => RequestState.queued,
-      'searching' => RequestState.searching,
-      'downloading' => RequestState.downloading,
-      'completed' => RequestState.completed,
-      'not_found' => RequestState.notFound,
-      _ => RequestState.failed,
-    };
-    return (st, d['error'] as String?);
+  /// Baixa agora essas faixas da wishlist. false se um lote já está rodando.
+  Future<bool> startWishlist(List<String> ids) async {
+    try {
+      await _call('POST', '/api/v1/wishlist/process', body: {'track_ids': ids});
+      return true;
+    } on SoulSyncException catch (e) {
+      if ('$e'.contains('409')) return false;
+      rethrow;
+    }
   }
+
+  /// Wishlist atual: id → motivo da última falha (null se ainda não tentou).
+  Future<Map<String, ({String? reason, int retries})>> wishlist() async {
+    final out = <String, ({String? reason, int retries})>{};
+    for (var page = 1; page <= 5; page++) {
+      final d = await _call('GET', '/api/v1/wishlist?limit=200&page=$page') as Map;
+      final l = (d['tracks'] as List?) ?? const [];
+      for (final t in l) {
+        out['${t['spotify_track_id']}'] = (
+          reason: t['failure_reason'] as String?,
+          retries: (t['retry_count'] as num?)?.toInt() ?? 0,
+        );
+      }
+      if (l.length < 200) break;
+    }
+    return out;
+  }
+
+  /// Transferências em andamento (texto bruto, para procurar a faixa).
+  Future<String> transfers() async {
+    final d = await _call('GET', '/api/downloads/status');
+    return jsonEncode(d).toLowerCase();
+  }
+
+  /// A faixa já está arquivada na biblioteca do SoulSync?
+  Future<bool> inLibrary(RemoteTrack t) async {
+    final d = await _call('GET',
+        '/api/library/v2/songs?search=${Uri.encodeQueryComponent(t.title)}&limit=20') as Map;
+    for (final s in ((d['songs'] as List?) ?? const [])) {
+      final r = RemoteTrack(
+          id: '${s['id']}', title: '${s['title']}', artist: '${s['artist_name']}');
+      if (TrackMatcher.title(r.title) == TrackMatcher.title(t.title) &&
+          TrackMatcher.sameArtist(r.artist, t.artist)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Pede ao SoulSync que mande o servidor de mídia escanear.
+  Future<void> requestScan(String reason) =>
+      _call('POST', '/api/scan/request', body: {'reason': reason});
 
   // ── Descoberta (mixes) ────────────────────────────────────────────────
 
