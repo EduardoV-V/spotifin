@@ -103,6 +103,7 @@ Future<void> _main() async {
   final playlists = PlaylistsService(client, outbox: outbox, conn: conn);
   if (client.session != null) await playlists.switchUser();
   outbox.onFlushed = playlists.scheduleRefresh;
+  outbox.onRejected = (type, pid) => playlists.undoRejected(type, pid);
   await SoulSync.instance.load();
   await (ServerDownloads(client, playlists)
         ..onNotice = (m) => messengerKey.currentState

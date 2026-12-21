@@ -44,6 +44,10 @@ class OutboxService extends ChangeNotifier {
   /// Chamado depois de um envio que mudou algo no servidor.
   VoidCallback? onFlushed;
 
+  /// O servidor recusou a operação (descartada): quem mostrou a mudança na
+  /// tela deve voltar ao estado real. Recebe o id real da playlist, se houver.
+  void Function(String type, String? playlistId)? onRejected;
+
   int get pending => _ops.length;
   List<OutboxOp> get ops => List.unmodifiable(_ops);
 
@@ -127,11 +131,14 @@ class OutboxService extends ChangeNotifier {
             break;
           }
           final code = _httpCode(e);
+          // 401: sessão recusada; espera o novo login em vez de descartar.
+          if (code == 401) break;
           // 4xx (exceto timeout/limite): operação inválida, descarta.
-          if (code != null && code >= 400 && code < 500 && code != 408 && code != 429) {
+          if ((code != null && code >= 400 && code < 500 && code != 408 && code != 429) ||
+              ++op.retries >= 5) {
             changed = true;
-          } else if (++op.retries >= 5) {
-            changed = true;
+            final pid = op.data['pid'] as String?;
+            onRejected?.call(op.type, pid == null ? null : _real(pid));
           } else {
             await _persist();
             break;

@@ -46,6 +46,21 @@ class PlaylistsService extends ChangeNotifier {
     unawaited(refresh());
   }
 
+  /// Operação feita offline e recusada depois pelo servidor: volta a
+  /// playlist (lista e faixas em cache) ao que está no servidor.
+  Future<void> undoRejected(String type, String? playlistId) async {
+    if (playlistId != null && !playlistId.startsWith('local-')) {
+      try {
+        await _client.playlistTracks(playlistId);
+      } catch (_) {}
+    }
+    await refresh();
+    notifyListeners();
+    onError?.call(type == 'pl_create'
+        ? 'O servidor recusou criar a playlist; ela foi removida.'
+        : 'O servidor recusou uma alteração feita offline; ela foi desfeita.');
+  }
+
   void scheduleRefresh() {
     _debounce?.cancel();
     _debounce = Timer(const Duration(seconds: 1), refresh);
@@ -57,8 +72,8 @@ class PlaylistsService extends ChangeNotifier {
     }
     _busy = true;
     try {
-      if (_outbox != null && _outbox!.pending > 0 && _online) {
-        await _outbox!.flush();
+      if (_outbox != null && _outbox.pending > 0 && _online) {
+        await _outbox.flush();
       }
       final remote = await _client.playlists();
       // Playlists criadas offline e ainda não enviadas continuam na lista.
@@ -76,7 +91,7 @@ class PlaylistsService extends ChangeNotifier {
     }
   }
 
-  bool get _online => _conn == null || _conn!.online;
+  bool get _online => _conn == null || _conn.online;
 
   Future<void> _saveLists() async {
     try {
@@ -195,7 +210,7 @@ class PlaylistsService extends ChangeNotifier {
       return null;
     }
     await local();
-    await _outbox!.enqueue(type, data);
+    await _outbox.enqueue(type, data);
     notifyListeners();
     if (_online) unawaited(_outbox.flush().then((_) => refresh()));
     return null;
@@ -264,7 +279,7 @@ class PlaylistsService extends ChangeNotifier {
     _lists = [..._lists, PlaylistInfo(temp, n, tracks.length)];
     await _saveLists();
     await _client.putPlaylistTracks(temp, tracks);
-    await _outbox!
+    await _outbox
         .enqueue('pl_create', {'tempId': temp, 'name': n, 'trackIds': ids});
     notifyListeners();
     return null;

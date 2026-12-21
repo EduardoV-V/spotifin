@@ -102,7 +102,9 @@ class FavoritesService extends ChangeNotifier {
     _outbox[t.id] = fav;
     notifyListeners();
     await _persist();
-    await _flush();
+    // Recusado pelo servidor: volta ao que está lá (o coração desmarca/marca
+    // de novo sozinho).
+    if (await _flush()) await refresh();
     await _persist();
   }
 
@@ -115,19 +117,27 @@ class FavoritesService extends ChangeNotifier {
     }
   }
 
-  Future<void> _flush() async {
+  /// Envia os favoritos pendentes. Devolve true se o servidor recusou algum
+  /// (já tirado da fila; o estado da tela precisa voltar ao do servidor).
+  Future<bool> _flush() async {
+    var rejected = false;
     for (final e in _outbox.entries.toList()) {
       try {
         final code = await _client.setFavorite(e.key, e.value);
-        if ((code >= 200 && code < 300) || code == 400 || code == 403 || code == 404) {
+        if (code >= 200 && code < 300) {
           _outbox.remove(e.key);
+        } else if (code == 400 || code == 403 || code == 404) {
+          _outbox.remove(e.key);
+          rejected = true;
         } else {
-          return;
+          // 401 (sessão), 5xx: fica na fila e tenta de novo depois.
+          return rejected;
         }
       } catch (_) {
-        return;
+        return rejected;
       }
     }
+    return rejected;
   }
 
   Future<void> refresh() async {
