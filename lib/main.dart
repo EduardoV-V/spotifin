@@ -172,11 +172,36 @@ Future<void> _main() async {
       outbox: outbox));
   if (Platform.isAndroid) FlutterForegroundTask.requestNotificationPermission();
   if (client.session != null) {
+    unawaited(_warnIfSessionExpired(client));
     Future.delayed(
         const Duration(seconds: 6),
         () => UpdateService.instance
             .check(() => navKey.currentState!.overlay!.context));
   }
+}
+
+/// Token recusado pelo servidor (usuário recriado, sessão revogada): o app
+/// continua com o que tem em cache, mas avisa e oferece entrar de novo.
+/// Sem rede não decide nada (`tokenValid` devolve null).
+Future<void> _warnIfSessionExpired(JellyfinClient client) async {
+  final s = client.session;
+  if (s == null) return;
+  final valid = await client.tokenValid(s);
+  if (valid != false || client.session?.userId != s.userId) return;
+  AppLog.info('sessão recusada pelo servidor (401); pedindo novo login');
+  messengerKey.currentState?.showSnackBar(SnackBar(
+    duration: const Duration(days: 1),
+    content: const Text(
+        'Sua sessão no Jellyfin expirou. Entre de novo para atualizar.'),
+    action: SnackBarAction(
+      label: 'Entrar',
+      onPressed: () => navKey.currentState?.push(MaterialPageRoute(
+          builder: (_) => LoginPage(
+              initialUrl: s.serverUrl,
+              initialUser: s.username,
+              canCancel: true))),
+    ),
+  ));
 }
 
 class SpotifinApp extends StatelessWidget {
