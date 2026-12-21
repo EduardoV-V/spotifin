@@ -211,6 +211,15 @@ class PlaylistsService extends ChangeNotifier {
     ];
   }
 
+  /// Cria já no servidor e devolve o id real (importação: as faixas que
+  /// ainda vão chegar precisam do id para entrar na playlist depois).
+  Future<String> createOnServer(String name, List<Track> tracks) async {
+    final id = await _client.createPlaylist(
+        name.trim(), [for (final t in tracks) t.id]);
+    await refresh();
+    return id;
+  }
+
   Future<String?> create(String name, List<Track> tracks) async {
     final n = name.trim();
     final ids = tracks.map((t) => t.id).toList();

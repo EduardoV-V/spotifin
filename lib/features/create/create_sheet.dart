@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../app/app_scope.dart';
 import '../../app/theme.dart';
+import '../../core/soulsync/soulsync.dart';
+import '../import/import_playlist_page.dart';
 
 /// Menu "Criar" (botão + da barra inferior): cartão com opções e X no lugar da aba.
 Future<void> showCreateSheet(BuildContext context) {
@@ -39,6 +41,13 @@ Future<void> showCreateSheet(BuildContext context) {
                       fullscreenDialog: true,
                       builder: (_) => const CreatePlaylistPage()));
                 }),
+                if (SoulSync.instance.configured)
+                  _opt(Icons.link, 'Importar playlist',
+                      'Cole o link do Spotify, Deezer, YouTube…', () {
+                    Navigator.of(ctx).pop();
+                    nav.push(MaterialPageRoute(
+                        builder: (_) => const ImportPlaylistPage()));
+                  }),
               ]),
             ),
           ),

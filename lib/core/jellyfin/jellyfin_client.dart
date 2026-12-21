@@ -175,6 +175,18 @@ class JellyfinClient {
   }
 
   /// Lista paginada de músicas. [searchTerm] usa a busca do servidor.
+  /// Todas as faixas da biblioteca (em páginas). Para comparar listas
+  /// grandes (importar playlist) sem uma busca por faixa.
+  Future<List<Track>> allTracks() async {
+    const page = 1000;
+    final out = <Track>[];
+    while (true) {
+      final p = await getTracks(startIndex: out.length, limit: page);
+      out.addAll(p.items);
+      if (p.items.length < page || out.length >= p.total) return out;
+    }
+  }
+
   Future<TrackPage> getTracks({
     int startIndex = 0,
     int limit = 100,

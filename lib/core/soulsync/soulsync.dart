@@ -191,6 +191,26 @@ class TrackMatcher {
   }
 }
 
+/// Playlist de um serviço externo lida pelo SoulSync (para importar).
+class ExternalPlaylist {
+  final String name;
+  final String? image;
+
+  /// Origem e id no formato do espelho do SoulSync (`/api/mirror-playlist`).
+  final String source;
+  final String sourceId;
+  final String url;
+  final List<RemoteTrack> tracks;
+  const ExternalPlaylist({
+    required this.name,
+    required this.source,
+    required this.sourceId,
+    required this.url,
+    required this.tracks,
+    this.image,
+  });
+}
+
 /// Cliente do SoulSync (download para o servidor, descoberta, links).
 /// Configurado em Configurações; a chave fica no armazenamento seguro.
 class SoulSync extends ChangeNotifier {
@@ -473,6 +493,127 @@ class SoulSync extends ChangeNotifier {
   /// Baixa tudo o que o link aponta (faixa ou álbum) no servidor.
   Future<void> downloadLink(String url) =>
       _call('POST', '/api/links/action', body: {'action': 'download', 'url': url});
+
+  // ── Importar playlist ─────────────────────────────────────────────────
+
+  /// Lê as faixas de uma playlist (ou álbum) do Spotify, Deezer, Tidal,
+  /// YouTube ou Apple Music pelas mesmas rotas que o site do SoulSync usa.
+  /// Playlist pública do Spotify não precisa de conta configurada.
+  Future<ExternalPlaylist> readPlaylist(String url) async {
+    final u = url.trim();
+    const long = Duration(seconds: 90);
+    Map<String, dynamic> d;
+    String source;
+    String id;
+    if (RegExp(r'spotify\.(com|link)', caseSensitive: false).hasMatch(u)) {
+      d = await _map('POST', '/api/spotify/parse-public', {'url': u}, long);
+      source = 'spotify_public';
+      id = '${d['url_hash'] ?? d['id']}';
+    } else if (RegExp(r'deezer\.(com|page\.link)', caseSensitive: false)
+        .hasMatch(u)) {
+      id = RegExp(r'playlist/(\d+)').firstMatch(u)?.group(1) ??
+          await _resolvedId(u, 'playlist');
+      d = await _map('GET', '/api/deezer/playlist/$id', null, long);
+      source = 'deezer';
+    } else if (RegExp(r'tidal\.com', caseSensitive: false).hasMatch(u)) {
+      id = RegExp(r'playlist/([0-9a-fA-F-]{8,})').firstMatch(u)?.group(1) ??
+          await _resolvedId(u, 'playlist');
+      d = await _map('GET', '/api/tidal/playlist/$id', null, long);
+      source = 'tidal';
+    } else if (RegExp(r'youtube\.com|youtu\.be', caseSensitive: false)
+        .hasMatch(u)) {
+      d = await _map('POST', '/api/youtube/parse', {'url': u}, long);
+      source = 'youtube';
+      id = '${d['url_hash'] ?? d['id']}';
+    } else if (RegExp(r'music\.apple\.com|itunes\.apple\.com',
+            caseSensitive: false)
+        .hasMatch(u)) {
+      d = await _map('POST', '/api/itunes-link/parse', {'url': u}, long);
+      source = 'itunes_link';
+      id = '${d['url_hash'] ?? d['id']}';
+    } else {
+      throw SoulSyncException(
+          'Link não suportado. Use uma playlist do Spotify, Deezer, Tidal, '
+          'YouTube ou Apple Music.');
+    }
+    final tracks = [
+      for (final t in ((d['tracks'] as List?) ?? const []))
+        if (t is Map) externalTrack(t.cast<String, dynamic>())
+    ]..removeWhere((t) => t.title.isEmpty);
+    if (tracks.isEmpty) {
+      throw SoulSyncException('O SoulSync não conseguiu ler as faixas deste '
+          'link (playlist privada ou vazia?).');
+    }
+    return ExternalPlaylist(
+      name: '${d['name'] ?? d['title'] ?? 'Playlist importada'}',
+      image: d['image_url'] as String?,
+      source: source,
+      sourceId: id,
+      url: u,
+      tracks: tracks,
+    );
+  }
+
+  Future<Map<String, dynamic>> _map(
+      String method, String path, Object? body, Duration timeout) async {
+    final d = await _call(method, path, body: body, timeout: timeout);
+    if (d is! Map) throw SoulSyncException('Resposta inesperada do SoulSync.');
+    if (d['error'] != null) throw SoulSyncException('${d['error']}');
+    return d.cast<String, dynamic>();
+  }
+
+  Future<String> _resolvedId(String url, String kind) async {
+    final r = await resolveLink(url);
+    if (r['kind'] != kind || r['id'] == null) {
+      throw SoulSyncException('Este link não é de uma $kind.');
+    }
+    return '${r['id']}';
+  }
+
+  /// Faixa de playlist externa; cada serviço usa um formato um pouco
+  /// diferente (artistas como texto ou objeto, álbum como texto ou objeto).
+  static RemoteTrack externalTrack(Map<String, dynamic> j) {
+    final arts = j['artists'];
+    final artist = arts is List
+        ? arts
+            .map((a) => a is Map ? '${a['name'] ?? ''}' : '$a')
+            .where((a) => a.isNotEmpty)
+            .join(', ')
+        : '${j['artist'] ?? j['artist_name'] ?? ''}';
+    final alb = j['album'];
+    final album = alb is Map ? '${alb['name'] ?? ''}' : '${alb ?? j['album_name'] ?? ''}';
+    String? img = (j['album_cover_url'] ?? j['image_url'] ?? j['thumbnail']) as String?;
+    if (img == null && alb is Map && alb['images'] is List) {
+      final l = alb['images'] as List;
+      if (l.isNotEmpty && l.first is Map) img = (l.first as Map)['url'] as String?;
+    }
+    final ms = (j['duration_ms'] as num?)?.toInt();
+    return RemoteTrack(
+      id: '${j['id'] ?? j['source_track_id'] ?? ''}',
+      title: '${j['name'] ?? j['title'] ?? j['track_name'] ?? ''}'.trim(),
+      artist: artist.trim(),
+      album: album == 'null' ? '' : album,
+      duration: ms == null || ms <= 0 ? null : Duration(milliseconds: ms),
+      image: img,
+    );
+  }
+
+  /// A mesma faixa no catálogo que o SoulSync baixa (Deezer). Faixas vindas
+  /// do Spotify, YouTube etc. têm ids de lá; o pedido de download precisa
+  /// do id do catálogo. null se não houver correspondência segura.
+  Future<RemoteTrack?> catalogTrack(RemoteTrack t) async {
+    final l = await searchTracks('${t.artist.split(',').first} ${TrackMatcher.bare(t.title)}',
+        limit: 10);
+    for (final r in l) {
+      if (TrackMatcher.title(r.title) == TrackMatcher.title(t.title) &&
+          TrackMatcher.sameArtist(t.artist, r.artist) &&
+          setEquals(TrackMatcher.version(r.title, r.album),
+              TrackMatcher.version(t.title, t.album))) {
+        return r;
+      }
+    }
+    return null;
+  }
 
   static bool looksLikeLink(String s) => RegExp(
           r'^https?://(open\.spotify\.com|spotify\.link|music\.apple\.com|'

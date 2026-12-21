@@ -18,6 +18,7 @@ import '../artists/artist_page.dart';
 import '../settings/settings_page.dart';
 import '../../core/soulsync/soulsync.dart';
 import '../soulsync/remote_track_tile.dart';
+import '../import/import_playlist_page.dart';
 import 'desktop_search.dart';
 
 const _tileColors = [
@@ -513,12 +514,13 @@ class _MobileSearchPageState extends State<MobileSearchPage> {
           ),
         ]),
         const SizedBox(height: 16),
-        if (kind == 'playlist' && total == 0)
-          const Text(
-              'O SoulSync não conseguiu ler as faixas desta playlist '
-              '(o Spotify precisa estar autorizado nele). Importação de '
-              'playlists chega na próxima etapa.',
-              style: TextStyle(color: AppColors.textSecondary))
+        if (kind == 'playlist')
+          FilledButton.icon(
+            icon: const Icon(Icons.playlist_add),
+            label: const Text('Revisar e importar'),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => ImportPlaylistPage(url: '${l['url'] ?? _ctrl.text}'))),
+          )
         else if (canDl && (total == 0 || owned < total))
           FilledButton.icon(
             icon: const Icon(Icons.cloud_download_outlined),
