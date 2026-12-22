@@ -136,8 +136,12 @@ class TrackMatcher {
 
   /// Artista principal normalizado (sem "The", sem participações).
   static String artist(String a) {
-    final first = a.split(RegExp(r',|;|&| feat\.? | ft\.? | x ', caseSensitive: false)).first;
-    return fold(first).replaceAll(RegExp(r'^the '), '').replaceAll(RegExp(r'[^a-z0-9]'), '');
+    final first = a
+        .split(RegExp(r',|;|&| feat\.? | ft\.? | x ', caseSensitive: false))
+        .first;
+    return fold(first)
+        .replaceAll(RegExp(r'^the '), '')
+        .replaceAll(RegExp(r'[^a-z0-9]'), '');
   }
 
   /// Versões que são outra gravação (ao vivo, acústica, remix…). Remaster,
@@ -146,16 +150,19 @@ class TrackMatcher {
     final t = fold(title);
     final tags = [
       ...RegExp(r'\(.*?\)|\[.*?\]').allMatches(t).map((m) => m.group(0)!),
-      if (RegExp(r'\s-\s').hasMatch(t)) t.substring(t.indexOf(RegExp(r'\s-\s'))),
+      if (RegExp(r'\s-\s').hasMatch(t))
+        t.substring(t.indexOf(RegExp(r'\s-\s'))),
     ].join(' ');
     final a = fold(album);
     bool has(String s, String re) => RegExp('\\b($re)\\b').hasMatch(s);
     // No álbum só o que é claramente ao vivo ("Live Through This" é estúdio).
-    final liveAlbum = has(a, r'unplugged|acustico|ao vivo|en vivo|live (at|in|from|on)') ||
-        RegExp(r'\(live\)|^live$').hasMatch(a);
+    final liveAlbum =
+        has(a, r'unplugged|acustico|ao vivo|en vivo|live (at|in|from|on)') ||
+            RegExp(r'\(live\)|^live$').hasMatch(a);
     return {
       if (has(tags, 'live|ao vivo|en vivo|unplugged') || liveAlbum) 'live',
-      if (has(tags, 'acoustic|acustico|unplugged') || has(a, 'unplugged|acustico'))
+      if (has(tags, 'acoustic|acustico|unplugged') ||
+          has(a, 'unplugged|acustico'))
         'acoustic',
       if (has(tags, 'remix|mix|rework')) 'remix',
       if (has(tags, 'demo')) 'demo',
@@ -168,8 +175,11 @@ class TrackMatcher {
       '${title(r.title)}|${artist(r.artist)}|${(version(r.title, r.album).toList()..sort()).join(',')}';
 
   /// Título sem o que vem entre parênteses/depois de " - " (para buscar).
-  static String bare(String t) =>
-      t.replaceAll(RegExp(r'\(.*?\)|\[.*?\]'), ' ').split(RegExp(r'\s-\s')).first.trim();
+  static String bare(String t) => t
+      .replaceAll(RegExp(r'\(.*?\)|\[.*?\]'), ' ')
+      .split(RegExp(r'\s-\s'))
+      .first
+      .trim();
 
   static bool same(RemoteTrack r, Track t) =>
       title(r.title) == title(t.title) &&
@@ -209,6 +219,21 @@ class ExternalPlaylist {
     required this.tracks,
     this.image,
   });
+}
+
+/// Faixa do espelho de uma playlist monitorada, com o veredito do SoulSync.
+class MirrorTrack {
+  final RemoteTrack track;
+
+  /// Onde está no Jellyfin: `on_playlist`, `duplicate` ou null (fora).
+  final String? placement;
+
+  /// `in_library`, `wishlisted`, `missing`, `needs_match` ou `unchecked`.
+  final String? status;
+  const MirrorTrack(this.track, this.placement, this.status);
+
+  bool get onPlaylist => placement == 'on_playlist';
+  bool get inLibrary => status == 'in_library';
 }
 
 /// Playlist monitorada: espelho no SoulSync que um "Playlist Pipeline"
@@ -281,14 +306,16 @@ class SoulSync extends ChangeNotifier {
     }
     if (base.isEmpty || k.isEmpty) return 'Informe o endereço e a chave.';
     try {
-      final r = await _http
-          .get(Uri.parse('$base/api/v1/system/status'),
-              headers: {'Authorization': 'Bearer $k'})
-          .timeout(const Duration(seconds: 8));
+      final r = await _http.get(Uri.parse('$base/api/v1/system/status'),
+          headers: {
+            'Authorization': 'Bearer $k'
+          }).timeout(const Duration(seconds: 8));
       if (r.statusCode == 401 || r.statusCode == 403) {
         return 'Chave recusada pelo SoulSync (HTTP ${r.statusCode}).';
       }
-      if (r.statusCode != 200) return 'SoulSync respondeu HTTP ${r.statusCode}.';
+      if (r.statusCode != 200) {
+        return 'SoulSync respondeu HTTP ${r.statusCode}.';
+      }
     } catch (e) {
       return 'Não foi possível conectar em $base ($e).';
     }
@@ -298,7 +325,9 @@ class SoulSync extends ChangeNotifier {
 
   Future<void> _save(String base, String key) async {
     final sp = await SharedPreferences.getInstance();
-    base.isEmpty ? await sp.remove(_urlPref) : await sp.setString(_urlPref, base);
+    base.isEmpty
+        ? await sp.remove(_urlPref)
+        : await sp.setString(_urlPref, base);
     await SessionStore.writeSecret(_keySecret, key.isEmpty ? null : key);
     _base = base;
     _key = key;
@@ -311,7 +340,10 @@ class SoulSync extends ChangeNotifier {
       {Object? body, Duration timeout = const Duration(seconds: 20)}) async {
     if (!configured) throw SoulSyncException('SoulSync não configurado.');
     final uri = Uri.parse('$_base$path');
-    final h = {...headers, if (body != null) 'Content-Type': 'application/json'};
+    final h = {
+      ...headers,
+      if (body != null) 'Content-Type': 'application/json'
+    };
     final http.Response r;
     try {
       r = await (switch (method) {
@@ -327,14 +359,19 @@ class SoulSync extends ChangeNotifier {
     try {
       j = jsonDecode(utf8.decode(r.bodyBytes));
     } catch (_) {
-      throw SoulSyncException('Resposta inválida do SoulSync (HTTP ${r.statusCode}).');
+      throw SoulSyncException(
+          'Resposta inválida do SoulSync (HTTP ${r.statusCode}).');
     }
     if (r.statusCode >= 400) {
-      final err = j is Map ? (j['error'] is Map ? j['error']['message'] : j['error']) : null;
+      final err = j is Map
+          ? (j['error'] is Map ? j['error']['message'] : j['error'])
+          : null;
       throw SoulSyncException('${err ?? 'Erro'} (HTTP ${r.statusCode})');
     }
     // /api/v1 usa o envelope {success, data, error}; as rotas web, não.
-    if (j is Map && j.containsKey('data') && j.containsKey('success')) return j['data'];
+    if (j is Map && j.containsKey('data') && j.containsKey('success')) {
+      return j['data'];
+    }
     return j;
   }
 
@@ -414,7 +451,8 @@ class SoulSync extends ChangeNotifier {
   Future<Map<String, ({String? reason, int retries})>> wishlist() async {
     final out = <String, ({String? reason, int retries})>{};
     for (var page = 1; page <= 5; page++) {
-      final d = await _call('GET', '/api/v1/wishlist?limit=200&page=$page') as Map;
+      final d =
+          await _call('GET', '/api/v1/wishlist?limit=200&page=$page') as Map;
       final l = (d['tracks'] as List?) ?? const [];
       for (final t in l) {
         out['${t['spotify_track_id']}'] = (
@@ -436,7 +474,8 @@ class SoulSync extends ChangeNotifier {
   /// A faixa já está arquivada na biblioteca do SoulSync?
   Future<bool> inLibrary(RemoteTrack t) async {
     final d = await _call('GET',
-        '/api/library/v2/songs?search=${Uri.encodeQueryComponent(TrackMatcher.bare(t.title))}&limit=50') as Map;
+            '/api/library/v2/songs?search=${Uri.encodeQueryComponent(TrackMatcher.bare(t.title))}&limit=50')
+        as Map;
     for (final s in ((d['songs'] as List?) ?? const [])) {
       final r = RemoteTrack(
           id: '${s['id']}',
@@ -492,7 +531,8 @@ class SoulSync extends ChangeNotifier {
 
   /// Top músicas do país (Deezer/Apple), com indicação do que já existe.
   Future<List<RemoteTrack>> charts({String region = 'br'}) async {
-    final d = await _call('GET', '/api/discover/charts?kind=songs&region=$region',
+    final d = await _call(
+        'GET', '/api/discover/charts?kind=songs&region=$region',
         timeout: const Duration(seconds: 40)) as Map;
     return [
       for (final r in ((d['rows'] as List?) ?? const []))
@@ -508,8 +548,8 @@ class SoulSync extends ChangeNotifier {
           .cast<String, dynamic>();
 
   /// Baixa tudo o que o link aponta (faixa ou álbum) no servidor.
-  Future<void> downloadLink(String url) =>
-      _call('POST', '/api/links/action', body: {'action': 'download', 'url': url});
+  Future<void> downloadLink(String url) => _call('POST', '/api/links/action',
+      body: {'action': 'download', 'url': url});
 
   // ── Importar playlist ─────────────────────────────────────────────────
 
@@ -598,14 +638,17 @@ class SoulSync extends ChangeNotifier {
             .join(', ')
         : '${j['artist'] ?? j['artist_name'] ?? ''}';
     final alb = j['album'];
-    final album = alb is Map ? '${alb['name'] ?? ''}' : '${alb ?? j['album_name'] ?? ''}';
+    final album =
+        alb is Map ? '${alb['name'] ?? ''}' : '${alb ?? j['album_name'] ?? ''}';
     String? img = [j['album_cover_url'], j['image_url'], j['thumbnail']]
         .whereType<String>()
         .where((u) => u.isNotEmpty)
         .firstOrNull;
     if (img == null && alb is Map && alb['images'] is List) {
       final l = alb['images'] as List;
-      if (l.isNotEmpty && l.first is Map) img = (l.first as Map)['url'] as String?;
+      if (l.isNotEmpty && l.first is Map) {
+        img = (l.first as Map)['url'] as String?;
+      }
     }
     final ms = (j['duration_ms'] as num?)?.toInt();
     return RemoteTrack(
@@ -622,7 +665,8 @@ class SoulSync extends ChangeNotifier {
   /// do Spotify, YouTube etc. têm ids de lá; o pedido de download precisa
   /// do id do catálogo. null se não houver correspondência segura.
   Future<RemoteTrack?> catalogTrack(RemoteTrack t) async {
-    final l = await searchTracks('${t.artist.split(',').first} ${TrackMatcher.bare(t.title)}',
+    final l = await searchTracks(
+        '${t.artist.split(',').first} ${TrackMatcher.bare(t.title)}',
         limit: 10);
     for (final r in l) {
       if (TrackMatcher.title(r.title) == TrackMatcher.title(t.title) &&
@@ -658,7 +702,9 @@ class SoulSync extends ChangeNotifier {
       final mirrors = await _call('GET', '/api/mirrored-playlists');
       final autos = await _call('GET', '/api/automations');
       final byMirror = <int, int>{};
-      for (final a in (autos is List ? autos : (autos as Map)['automations'] as List? ?? const [])) {
+      for (final a in (autos is List
+          ? autos
+          : (autos as Map)['automations'] as List? ?? const [])) {
         if (a is! Map || a['action_type'] != 'playlist_pipeline') continue;
         var cfg = a['action_config'];
         if (cfg is String) cfg = jsonDecode(cfg);
@@ -689,37 +735,47 @@ class SoulSync extends ChangeNotifier {
   /// rodando uma vez agora. A playlist aparece no Jellyfin do usuário pelo
   /// login que o SoulSync usa.
   Future<void> monitor(ExternalPlaylist pl, String name) async {
-    final r = await _map('POST', '/api/mirror-playlist', {
-      'source': pl.source,
-      'source_playlist_id': pl.sourceId,
-      'name': name,
-      'description': pl.url,
-      if (pl.image != null) 'image_url': pl.image,
-      'tracks': [
-        for (final t in pl.tracks)
-          {
-            'track_name': t.title,
-            'artist_name': t.artist,
-            'album_name': t.album,
-            'duration_ms': t.duration?.inMilliseconds ?? 0,
-            'source_track_id': t.id,
-            if (t.image != null) 'image_url': t.image,
-          }
-      ],
-    }, const Duration(seconds: 60));
+    final r = await _map(
+        'POST',
+        '/api/mirror-playlist',
+        {
+          'source': pl.source,
+          'source_playlist_id': pl.sourceId,
+          'name': name,
+          'description': pl.url,
+          if (pl.image != null) 'image_url': pl.image,
+          'tracks': [
+            for (final t in pl.tracks)
+              {
+                'track_name': t.title,
+                'artist_name': t.artist,
+                'album_name': t.album,
+                'duration_ms': t.duration?.inMilliseconds ?? 0,
+                'source_track_id': t.id,
+                if (t.image != null) 'image_url': t.image,
+              }
+          ],
+        },
+        const Duration(seconds: 60));
     final mirrorId = (r['playlist_id'] as num?)?.toInt();
-    if (mirrorId == null) throw SoulSyncException('O SoulSync não criou o espelho.');
-    final a = await _map('POST', '/api/automations', {
-      'name': '$_autoPrefix$name',
-      'trigger_type': 'schedule',
-      'trigger_config': {'interval': monitorHours, 'unit': 'hours'},
-      'action_type': 'playlist_pipeline',
-      // reconcile: a playlist do Jellyfin segue a origem sem ser recriada
-      // (o id dela não muda).
-      'action_config': {'playlist_id': mirrorId, 'sync_mode': 'reconcile'},
-      'then_actions': [],
-      'group_name': 'Spotifin',
-    }, const Duration(seconds: 30));
+    if (mirrorId == null) {
+      throw SoulSyncException('O SoulSync não criou o espelho.');
+    }
+    final a = await _map(
+        'POST',
+        '/api/automations',
+        {
+          'name': '$_autoPrefix$name',
+          'trigger_type': 'schedule',
+          'trigger_config': {'interval': monitorHours, 'unit': 'hours'},
+          'action_type': 'playlist_pipeline',
+          // reconcile: a playlist do Jellyfin segue a origem sem ser recriada
+          // (o id dela não muda).
+          'action_config': {'playlist_id': mirrorId, 'sync_mode': 'reconcile'},
+          'then_actions': [],
+          'group_name': 'Spotifin',
+        },
+        const Duration(seconds: 30));
     final autoId = (a['id'] as num?)?.toInt();
     if (autoId != null) {
       await _call('POST', '/api/automations/$autoId/run', body: const {});
@@ -737,7 +793,9 @@ class SoulSync extends ChangeNotifier {
     final id = m.automationId;
     if (id == null) return false;
     final last = _lastSync[m.mirrorId];
-    if (!force && last != null && DateTime.now().difference(last).inMinutes < 5) {
+    if (!force &&
+        last != null &&
+        DateTime.now().difference(last).inMinutes < 5) {
       return false;
     }
     _lastSync[m.mirrorId] = DateTime.now();
@@ -747,10 +805,10 @@ class SoulSync extends ChangeNotifier {
   }
 
   /// Faixas do espelho (a origem como o SoulSync a viu na última leitura).
-  Future<List<RemoteTrack>> mirrorTracks(int mirrorId) async {
+  Future<List<MirrorTrack>> mirrorTracks(int mirrorId) async {
     final d = await _map('GET', '/api/mirrored-playlists/$mirrorId', null,
         const Duration(seconds: 30));
-    final out = <RemoteTrack>[];
+    final out = <MirrorTrack>[];
     for (final t in ((d['tracks'] as List?) ?? const [])) {
       if (t is! Map) continue;
       final j = t.cast<String, dynamic>();
@@ -773,7 +831,10 @@ class SoulSync extends ChangeNotifier {
           }
         } catch (_) {}
       }
-      if (r.title.isNotEmpty) out.add(r);
+      if (r.title.isNotEmpty) {
+        out.add(MirrorTrack(
+            r, j['server_placement'] as String?, j['status'] as String?));
+      }
     }
     return out;
   }

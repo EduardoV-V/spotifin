@@ -53,8 +53,8 @@ class PlaylistsView extends StatelessWidget {
             title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
             subtitle: Text('${p.count} faixas',
                 style: const TextStyle(color: AppColors.textSecondary)),
-            onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => PlaylistPage(info: p))),
+            onTap: () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => PlaylistPage(info: p))),
           ),
       ]),
     );
@@ -87,8 +87,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
   double _top = 0;
   bool _mobileInit = false;
   double get _searchH => 56 + _top;
-  late final _scrollCtl = SmoothScrollController(
-      initialScrollOffset: _mobileInit ? _searchH : 0);
+  late final _scrollCtl =
+      SmoothScrollController(initialScrollOffset: _mobileInit ? _searchH : 0);
   bool _bar = false;
   bool _hid = false;
   String _q = '';
@@ -123,7 +123,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
         case _Sort.album:
           return a.album.toLowerCase().compareTo(b.album.toLowerCase());
         case _Sort.added:
-          return (a.added ?? DateTime(1970)).compareTo(b.added ?? DateTime(1970));
+          return (a.added ?? DateTime(1970))
+              .compareTo(b.added ?? DateTime(1970));
         case _Sort.duration:
           return (a.duration ?? Duration.zero)
               .compareTo(b.duration ?? Duration.zero);
@@ -131,6 +132,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
           return 0;
       }
     }
+
     l.sort(c);
     return _asc ? l : l.reversed.toList();
   }
@@ -195,8 +197,69 @@ class _PlaylistPageState extends State<PlaylistPage> {
   }
 
   /// Faixas da origem de uma playlist monitorada (espelho do SoulSync).
-  List<RemoteTrack>? _mirror;
+  List<MirrorTrack>? _mirror;
   int? _mirrorOf;
+
+  /// Faixas da origem que não estão na playlist. Vale o veredito do SoulSync
+  /// (ele casa versões ao vivo/remaster com os arquivos); a comparação por
+  /// nome só evita mostrar o que acabou de entrar.
+  List<MirrorTrack> _outside() => [
+        for (final m in _mirror ?? const <MirrorTrack>[])
+          if (!m.onPlaylist && TrackMatcher.find(m.track, _tracks) == null) m
+      ];
+
+  /// Faixa que o SoulSync já tem no servidor mas não pôs na playlist:
+  /// procura no Jellyfin e deixa escolher a versão certa.
+  Future<void> _addFromLibrary(RemoteTrack r) async {
+    final messenger = ScaffoldMessenger.of(context);
+    List<Track> found;
+    try {
+      found = await _scope.client
+          .searchTracks(TrackMatcher.bare(r.title), limit: 30);
+    } catch (_) {
+      messenger.showSnackBar(
+          const SnackBar(content: Text('Não foi possível buscar no servidor')));
+      return;
+    }
+    final same = found
+        .where((t) => TrackMatcher.sameArtist(r.artist, t.artist))
+        .toList();
+    final options = same.isEmpty ? found : same;
+    if (!mounted) return;
+    if (options.isEmpty) {
+      messenger.showSnackBar(SnackBar(
+          content: Text('"${r.title}" não foi encontrada no servidor')));
+      return;
+    }
+    final pick = await showModalBottomSheet<Track>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      backgroundColor: AppColors.elevated,
+      builder: (c) => SafeArea(
+        child: ListView(shrinkWrap: true, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Text('Qual destas é "${r.title}"?',
+                style:
+                    const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          ),
+          for (final t in options.take(12))
+            ListTile(
+              title:
+                  Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text('${t.artist} • ${t.album}',
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
+              onTap: () => Navigator.pop(c, t),
+            ),
+        ]),
+      ),
+    );
+    if (pick == null) return;
+    final err = await _scope.playlists.add(widget.info.id, [pick]);
+    messenger.showSnackBar(SnackBar(
+        content: Text(err ?? '"${pick.title}" adicionada à playlist')));
+  }
 
   void _onSoulSync() {
     final m = SoulSync.instance.monitoredFor(widget.info.id);
@@ -218,9 +281,12 @@ class _PlaylistPageState extends State<PlaylistPage> {
   /// playlist: pede ao SoulSync para sincronizar agora (em vez de esperar o
   /// agendamento) e recarrega depois.
   Future<void> _syncIfArrived(MonitoredPlaylist m) async {
+    // Só o que o SoulSync ainda estava trazendo: se já chegou ao servidor,
+    // vale sincronizar. As faixas que ele tem mas não pôs na playlist não
+    // disparam nada (o pipeline inteiro pode levar dezenas de minutos).
     final waiting = [
-      for (final r in _mirror ?? const <RemoteTrack>[])
-        if (TrackMatcher.find(r, _tracks) == null) r
+      for (final m in _outside())
+        if (!m.inLibrary) m.track
     ];
     if (waiting.isEmpty) return;
     try {
@@ -270,8 +336,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
           _loading = false;
         });
       }
-      final l = await _scope.client.playlistTracks(widget.info.id,
-          onPartial: (p) {
+      final l =
+          await _scope.client.playlistTracks(widget.info.id, onPartial: (p) {
         if (!shown && mounted && !_deleting) {
           shown = true;
           setState(() {
@@ -379,12 +445,14 @@ class _PlaylistPageState extends State<PlaylistPage> {
         backgroundColor: _bar
             ? Color.lerp(tint, const Color(0xFF121212), 0.35)
             : Colors.transparent,
-        leading: _circleBtn(Icons.arrow_back, () => Navigator.of(context).pop()),
+        leading:
+            _circleBtn(Icons.arrow_back, () => Navigator.of(context).pop()),
         title: AnimatedOpacity(
           duration: const Duration(milliseconds: 200),
           opacity: _bar ? 1 : 0,
           child: Text(_name,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              style:
+                  const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
         ),
         actions: [
           if (_bar)
@@ -397,15 +465,16 @@ class _PlaylistPageState extends State<PlaylistPage> {
             ),
           _circleBtn(
               Icons.more_vert,
-              () => showPlaylistMenu(
-                  context, Offset.zero, PlaylistInfo(widget.info.id, _name, _tracks.length),
+              () => showPlaylistMenu(context, Offset.zero,
+                  PlaylistInfo(widget.info.id, _name, _tracks.length),
                   onDeleted: _leaveDeleted)),
         ],
       );
 
   Widget _mobileHeader() {
     final owner = _scope.client.session?.username ?? '';
-    final total = _tracks.fold<int>(0, (a, t) => a + (t.duration?.inSeconds ?? 0));
+    final total =
+        _tracks.fold<int>(0, (a, t) => a + (t.duration?.inSeconds ?? 0));
     final h = total ~/ 3600;
     final m = (total % 3600) ~/ 60;
     final dur = h > 0 ? '${h}h ${m}min' : '$m min';
@@ -415,7 +484,10 @@ class _PlaylistPageState extends State<PlaylistPage> {
         Center(
           child: Container(
             decoration: const BoxDecoration(boxShadow: [
-              BoxShadow(color: Color(0x66000000), blurRadius: 24, offset: Offset(0, 8))
+              BoxShadow(
+                  color: Color(0x66000000),
+                  blurRadius: 24,
+                  offset: Offset(0, 8))
             ]),
             child: PlaylistCover(
                 id: widget.info.id, size: 208, version: _coverV, radius: 2),
@@ -508,7 +580,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
                   const SizedBox(width: 6),
                   Expanded(
                     child: TextField(
-                      onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+                      onTapOutside: (_) =>
+                          FocusManager.instance.primaryFocus?.unfocus(),
                       controller: _qCtl,
                       onChanged: (v) => setState(() => _q = v),
                       style: const TextStyle(fontSize: 14),
@@ -638,7 +711,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
         [
           for (final k in _Sort.values.where((k) => k != _Sort.added))
             MenuEntry(_labelOf(k),
-                icon: _sort == k ? Icons.check : null, onTap: () => _setSort(k)),
+                icon: _sort == k ? Icons.check : null,
+                onTap: () => _setSort(k)),
         ]);
   }
 
@@ -682,8 +756,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
   }
 
   String get _summary {
-    final total = _tracks.fold<int>(
-        0, (a, t) => a + (t.duration?.inSeconds ?? 0));
+    final total =
+        _tracks.fold<int>(0, (a, t) => a + (t.duration?.inSeconds ?? 0));
     final h = total ~/ 3600;
     final m = (total % 3600) ~/ 60;
     final dur = h > 0 ? '${h}h ${m}min' : '$m min';
@@ -743,21 +817,27 @@ class _PlaylistPageState extends State<PlaylistPage> {
                   },
           ),
           const SizedBox(width: 8),
-          _circle(Icons.shuffle, 'Aleatório', _tracks.isEmpty
-              ? null
-              : () {
-                  final l = List.of(_tracks)..shuffle();
-                  pl.playQueue(l, 0, source: _name);
-                },
+          _circle(
+              Icons.shuffle,
+              'Aleatório',
+              _tracks.isEmpty
+                  ? null
+                  : () {
+                      final l = List.of(_tracks)..shuffle();
+                      pl.playQueue(l, 0, source: _name);
+                    },
               color: pl.shuffle ? AppColors.accent : null),
           ListenableBuilder(
             listenable: AutoDownload.instance,
             builder: (_, __) {
               final on = AutoDownload.instance.enabled(widget.info.id);
               return _circle(
-                  on ? Icons.arrow_circle_down : Icons.arrow_circle_down_outlined,
-                  on ? 'Download automático ativo' : 'Baixar e manter atualizada',
-                  () {
+                  on
+                      ? Icons.arrow_circle_down
+                      : Icons.arrow_circle_down_outlined,
+                  on
+                      ? 'Download automático ativo'
+                      : 'Baixar e manter atualizada', () {
                 AutoDownload.instance.toggle(widget.info.id);
                 _toast(on
                     ? 'Download automático desativado'
@@ -800,7 +880,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
           if (_searching)
             Expanded(
               child: TextField(
-                onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+                onTapOutside: (_) =>
+                    FocusManager.instance.primaryFocus?.unfocus(),
                 controller: _qCtl,
                 autofocus: true,
                 style: const TextStyle(fontSize: 14),
@@ -817,7 +898,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
   Widget _chips() => Padding(
         padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
         child: Wrap(spacing: 8, children: [
-          _pill(Icons.add, 'Adicionar', () => _toast('Use ⋯ em uma faixa → Adicionar à playlist')),
+          _pill(Icons.add, 'Adicionar',
+              () => _toast('Use ⋯ em uma faixa → Adicionar à playlist')),
           _pill(Icons.shuffle, 'Mixar', () {
             final l = List.of(_tracks)..shuffle();
             if (l.isNotEmpty) _scope.player.playQueue(l, 0, source: _name);
@@ -858,8 +940,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
             enabled: false,
             height: 32,
             child: Text('Ordenar por',
-                style: TextStyle(
-                    fontSize: 12, color: AppColors.textSecondary))),
+                style:
+                    TextStyle(fontSize: 12, color: AppColors.textSecondary))),
         for (final k in _Sort.values.where((k) => k != _Sort.added))
           PopupMenuItem(
             value: k,
@@ -867,7 +949,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
               Expanded(
                   child: Text(_labelOf(k),
                       style: TextStyle(
-                          color: _sort == k ? AppColors.accent : Colors.white))),
+                          color:
+                              _sort == k ? AppColors.accent : Colors.white))),
               if (_sort == k)
                 const Icon(Icons.check, size: 18, color: AppColors.accent),
             ]),
@@ -875,8 +958,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
       ],
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         Text(_sortLabel,
-            style: const TextStyle(
-                fontSize: 14, color: AppColors.textSecondary)),
+            style:
+                const TextStyle(fontSize: 14, color: AppColors.textSecondary)),
         const SizedBox(width: 6),
         const Icon(Icons.format_list_bulleted,
             size: 18, color: AppColors.textSecondary),
@@ -897,9 +980,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     final client = _scope.client;
     final owner = client.session?.username ?? '';
     final cover = PlaylistCover(
-        id: widget.info.id,
-        size: wide ? 232 : 200,
-        version: _coverV);
+        id: widget.info.id, size: wide ? 232 : 200, version: _coverV);
     final meta = Row(
         mainAxisSize: MainAxisSize.min,
         mainAxisAlignment:
@@ -919,8 +1000,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
                 [if (owner.isNotEmpty) owner, if (_tracks.isNotEmpty) _summary]
                     .join(' • '),
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                    fontSize: 14, fontWeight: FontWeight.w500)),
+                style:
+                    const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
           ),
         ]);
     final info = Column(
@@ -1002,152 +1083,189 @@ class _PlaylistPageState extends State<PlaylistPage> {
               return CoverTint(
                   itemId: _tintId,
                   builder: (context, tint) => Stack(children: [
-                AnimatedBuilder(
-                  animation: _scrollCtl,
-                  builder: (_, child) => Transform.translate(
-                      offset: Offset(0,
-                          -(_scrollCtl.hasClients ? _scrollCtl.offset : 0.0)),
-                      child: child),
-                  child: Container(
-                    height: 460,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [tint, AppColors.background]),
-                    ),
-                  ),
-                ),
-                FastScroller(
-                  controller: _scrollCtl,
-                  topInset: MediaQuery.paddingOf(context).top + 56 + 52,
-                  bottomInset: bottomReserve(context),
-                  child: NotificationListener<ScrollNotification>(
-                  onNotification: wide ? null : _snapSearch,
-                  child: CustomScrollView(controller: _scrollCtl, slivers: [
-                  if (!wide) SliverToBoxAdapter(child: _mobileSearch()),
-                  if (!wide) _mobileBar(tint, view) else
-                  SliverAppBar(
-                    pinned: true,
-                    toolbarHeight: 56,
-                    elevation: 0,
-                    scrolledUnderElevation: 0,
-                    surfaceTintColor: Colors.transparent,
-                    backgroundColor:
-                        _bar ? const Color(0xFF3A3A3A) : Colors.transparent,
-                    title: AnimatedOpacity(
-                      duration: const Duration(milliseconds: 200),
-                      opacity: _bar ? 1 : 0,
-                      child: Row(children: [
-                        _PlayButton(
-                            playing: false,
-                            size: 40,
-                            onTap: view.isEmpty
-                                ? null
-                                : () => _scope.player.playQueue(
-                                    List.of(view), 0,
-                                    source: _name)),
-                        const SizedBox(width: 12),
-                        Text(_name,
-                            style: const TextStyle(
-                                fontSize: 22, fontWeight: FontWeight.w700)),
-                      ]),
-                    ),
-                  ),
-                  SliverToBoxAdapter(
-                      child: wide
-                          ? _header(wide)
-                          : AnimatedBuilder(
-                              animation: _scrollCtl,
-                              builder: (_, child) {
-                                final o =
-                                    _scrollCtl.hasClients ? _scrollCtl.offset : 0.0;
-                                final f = (1 - (o - _searchH) / 280)
-                                    .clamp(0.0, 1.0)
-                                    .toDouble();
-                                return Opacity(
-                                    opacity: f,
-                                    child: Transform.scale(
-                                        scale: 0.85 + 0.15 * f,
-                                        alignment: Alignment.topCenter,
-                                        child: child));
-                              },
-                              child: _mobileHeader())),
-                  SliverToBoxAdapter(
-                    child: wide
-                        ? Container(
-                            color: const Color(0x66000000),
-                            padding: const EdgeInsets.fromLTRB(24, 16, 16, 12),
-                            child: _actions(wide),
-                          )
-                        : Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                            child: _mobileActions(),
+                        AnimatedBuilder(
+                          animation: _scrollCtl,
+                          builder: (_, child) => Transform.translate(
+                              offset: Offset(
+                                  0,
+                                  -(_scrollCtl.hasClients
+                                      ? _scrollCtl.offset
+                                      : 0.0)),
+                              child: child),
+                          child: Container(
+                            height: 460,
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [tint, AppColors.background]),
+                            ),
                           ),
-                  ),
-                  if (wide) SliverToBoxAdapter(child: _chips()),
-                  if (!wide)
-                    SliverPersistentHeader(
-                        pinned: true,
-                        delegate: _ChipsHeader(
-                            child: _chipsRow(), color: const Color(0xF2181818))),
-                  if (_error != null)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Text(_error!,
-                            style: TextStyle(
-                                color: Theme.of(context).colorScheme.error)),
-                      ),
-                    ),
-                  if (wide)
-                    SliverPersistentHeader(
-                        pinned: true,
-                        delegate: _TableHeader(
-                            showAdded: showAdded,
-                            sort: _sort,
-                            asc: _asc,
-                            onSort: _setSort)),
-                  if (view.isEmpty &&
-                      _error == null &&
-                      (_mirror ?? const []).isEmpty &&
-                      ServerDownloads.instance.pendingFor(widget.info.id).isEmpty)
-                    const SliverToBoxAdapter(
-                      child: Padding(
-                        padding: EdgeInsets.all(32),
-                        child: Center(
-                            child: Text('Playlist vazia.',
-                                style: TextStyle(
-                                    color: AppColors.textSecondary))),
-                      ),
-                    )
-                  else if (_sort == _Sort.custom && _q.trim().isEmpty)
-                    SliverReorderableList(
-                      itemCount: view.length,
-                      onReorderItem: _reorder,
-                      itemBuilder: (_, i) {
-                        final t = view[i];
-                        return ReorderableDelayedDragStartListener(
-                          key: ValueKey(t.playlistItemId ?? '${t.id}#$i'),
-                          index: i,
-                          child: tile(i),
-                        );
-                      },
-                    )
-                  else
-                    SliverList(
-                      delegate: SliverChildBuilderDelegate(
-                          (_, i) => KeyedSubtree(
-                              key: ValueKey(
-                                  view[i].playlistItemId ?? '${view[i].id}#$i'),
-                              child: tile(i)),
-                          childCount: view.length),
-                    ),
-                  _pendingSliver(),
-                  SliverToBoxAdapter(
-                      child: SizedBox(height: bottomReserve(context))),
-                ]))),
-              ]));
+                        ),
+                        FastScroller(
+                            controller: _scrollCtl,
+                            topInset:
+                                MediaQuery.paddingOf(context).top + 56 + 52,
+                            bottomInset: bottomReserve(context),
+                            child: NotificationListener<ScrollNotification>(
+                                onNotification: wide ? null : _snapSearch,
+                                child: CustomScrollView(
+                                    controller: _scrollCtl,
+                                    slivers: [
+                                      if (!wide)
+                                        SliverToBoxAdapter(
+                                            child: _mobileSearch()),
+                                      if (!wide)
+                                        _mobileBar(tint, view)
+                                      else
+                                        SliverAppBar(
+                                          pinned: true,
+                                          toolbarHeight: 56,
+                                          elevation: 0,
+                                          scrolledUnderElevation: 0,
+                                          surfaceTintColor: Colors.transparent,
+                                          backgroundColor: _bar
+                                              ? const Color(0xFF3A3A3A)
+                                              : Colors.transparent,
+                                          title: AnimatedOpacity(
+                                            duration: const Duration(
+                                                milliseconds: 200),
+                                            opacity: _bar ? 1 : 0,
+                                            child: Row(children: [
+                                              _PlayButton(
+                                                  playing: false,
+                                                  size: 40,
+                                                  onTap: view.isEmpty
+                                                      ? null
+                                                      : () => _scope.player
+                                                          .playQueue(
+                                                              List.of(view), 0,
+                                                              source: _name)),
+                                              const SizedBox(width: 12),
+                                              Text(_name,
+                                                  style: const TextStyle(
+                                                      fontSize: 22,
+                                                      fontWeight:
+                                                          FontWeight.w700)),
+                                            ]),
+                                          ),
+                                        ),
+                                      SliverToBoxAdapter(
+                                          child: wide
+                                              ? _header(wide)
+                                              : AnimatedBuilder(
+                                                  animation: _scrollCtl,
+                                                  builder: (_, child) {
+                                                    final o =
+                                                        _scrollCtl.hasClients
+                                                            ? _scrollCtl.offset
+                                                            : 0.0;
+                                                    final f = (1 -
+                                                            (o - _searchH) /
+                                                                280)
+                                                        .clamp(0.0, 1.0)
+                                                        .toDouble();
+                                                    return Opacity(
+                                                        opacity: f,
+                                                        child: Transform.scale(
+                                                            scale:
+                                                                0.85 + 0.15 * f,
+                                                            alignment: Alignment
+                                                                .topCenter,
+                                                            child: child));
+                                                  },
+                                                  child: _mobileHeader())),
+                                      SliverToBoxAdapter(
+                                        child: wide
+                                            ? Container(
+                                                color: const Color(0x66000000),
+                                                padding:
+                                                    const EdgeInsets.fromLTRB(
+                                                        24, 16, 16, 12),
+                                                child: _actions(wide),
+                                              )
+                                            : Padding(
+                                                padding:
+                                                    const EdgeInsets.fromLTRB(
+                                                        16, 12, 16, 8),
+                                                child: _mobileActions(),
+                                              ),
+                                      ),
+                                      if (wide)
+                                        SliverToBoxAdapter(child: _chips()),
+                                      if (!wide)
+                                        SliverPersistentHeader(
+                                            pinned: true,
+                                            delegate: _ChipsHeader(
+                                                child: _chipsRow(),
+                                                color:
+                                                    const Color(0xF2181818))),
+                                      if (_error != null)
+                                        SliverToBoxAdapter(
+                                          child: Padding(
+                                            padding: const EdgeInsets.all(16),
+                                            child: Text(_error!,
+                                                style: TextStyle(
+                                                    color: Theme.of(context)
+                                                        .colorScheme
+                                                        .error)),
+                                          ),
+                                        ),
+                                      if (wide)
+                                        SliverPersistentHeader(
+                                            pinned: true,
+                                            delegate: _TableHeader(
+                                                showAdded: showAdded,
+                                                sort: _sort,
+                                                asc: _asc,
+                                                onSort: _setSort)),
+                                      if (view.isEmpty &&
+                                          _error == null &&
+                                          _outside().isEmpty &&
+                                          ServerDownloads.instance
+                                              .pendingFor(widget.info.id)
+                                              .isEmpty)
+                                        const SliverToBoxAdapter(
+                                          child: Padding(
+                                            padding: EdgeInsets.all(32),
+                                            child: Center(
+                                                child: Text('Playlist vazia.',
+                                                    style: TextStyle(
+                                                        color: AppColors
+                                                            .textSecondary))),
+                                          ),
+                                        )
+                                      else if (_sort == _Sort.custom &&
+                                          _q.trim().isEmpty)
+                                        SliverReorderableList(
+                                          itemCount: view.length,
+                                          onReorderItem: _reorder,
+                                          itemBuilder: (_, i) {
+                                            final t = view[i];
+                                            return ReorderableDelayedDragStartListener(
+                                              key: ValueKey(t.playlistItemId ??
+                                                  '${t.id}#$i'),
+                                              index: i,
+                                              child: tile(i),
+                                            );
+                                          },
+                                        )
+                                      else
+                                        SliverList(
+                                          delegate: SliverChildBuilderDelegate(
+                                              (_, i) => KeyedSubtree(
+                                                  key: ValueKey(
+                                                      view[i].playlistItemId ??
+                                                          '${view[i].id}#$i'),
+                                                  child: tile(i)),
+                                              childCount: view.length),
+                                        ),
+                                      _pendingSliver(),
+                                      SliverToBoxAdapter(
+                                          child: SizedBox(
+                                              height: bottomReserve(context))),
+                                    ]))),
+                      ]));
             }),
     );
   }
@@ -1218,7 +1336,8 @@ extension on _PlaylistPageState {
     if (act != 'stop') return;
     try {
       await SoulSync.instance.stopMonitoring(m);
-      messenger.showSnackBar(const SnackBar(content: Text('Não é mais monitorada')));
+      messenger
+          .showSnackBar(const SnackBar(content: Text('Não é mais monitorada')));
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('Falhou: $e')));
     }
@@ -1227,6 +1346,14 @@ extension on _PlaylistPageState {
   /// Faixas pedidas ao SoulSync para esta playlist e que ainda não chegaram
   /// ao servidor: aparecem apagadas no fim, igual às faixas remotas da busca
   /// e do artista. Quando chegam, entram na playlist e saem daqui.
+  Widget _mirrorTile(MirrorTrack m, int i) => m.inLibrary
+      ? RemoteTrackTile(m.track,
+          key: ValueKey('mirror#$i'),
+          note: 'no servidor, fora da playlist',
+          onAdd: () => _addFromLibrary(m.track))
+      : RemoteTrackTile(m.track,
+          key: ValueKey('mirror#$i'), note: 'o SoulSync está trazendo');
+
   Widget _pendingSliver() => Builder(
         builder: (context) {
           final q = _q.trim().toLowerCase();
@@ -1240,13 +1367,13 @@ extension on _PlaylistPageState {
           // Monitorada: o que a origem tem e ainda não entrou na playlist
           // (o pipeline do SoulSync está trazendo).
           final waiting = [
-            for (final r in _mirror ?? const <RemoteTrack>[])
-              if (TrackMatcher.find(r, _tracks) == null &&
-                  !l.any((d) => TrackMatcher.key(d.track) == TrackMatcher.key(r)) &&
+            for (final m in _outside())
+              if (!l.any((d) =>
+                      TrackMatcher.key(d.track) == TrackMatcher.key(m.track)) &&
                   (q.isEmpty ||
-                      r.title.toLowerCase().contains(q) ||
-                      r.artist.toLowerCase().contains(q)))
-                r
+                      m.track.title.toLowerCase().contains(q) ||
+                      m.track.artist.toLowerCase().contains(q)))
+                m
           ];
           if (l.isEmpty && waiting.isEmpty) return const SliverToBoxAdapter();
           return SliverList(
@@ -1254,9 +1381,7 @@ extension on _PlaylistPageState {
                 (_, i) => i < l.length
                     ? RemoteTrackTile(l[i].track,
                         key: ObjectKey(l[i]), pending: l[i])
-                    : RemoteTrackTile(waiting[i - l.length],
-                        key: ValueKey('mirror#${i - l.length}'),
-                        note: 'o SoulSync está trazendo'),
+                    : _mirrorTile(waiting[i - l.length], i - l.length),
                 childCount: l.length + waiting.length),
           );
         },
@@ -1330,11 +1455,13 @@ class _TableHeader extends SliverPersistentHeaderDelegate {
     final child = InkWell(
       onTap: () => onSort(k),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        if (icon != null) icon else
-        Text(label,
-            style: TextStyle(
-                fontSize: 13,
-                color: on ? Colors.white : AppColors.textSecondary)),
+        if (icon != null)
+          icon
+        else
+          Text(label,
+              style: TextStyle(
+                  fontSize: 13,
+                  color: on ? Colors.white : AppColors.textSecondary)),
         if (on) ...[
           const SizedBox(width: 4),
           Icon(asc ? Icons.arrow_drop_up : Icons.arrow_drop_down,
@@ -1342,7 +1469,9 @@ class _TableHeader extends SliverPersistentHeaderDelegate {
         ],
       ]),
     );
-    return Expanded(flex: flex, child: Align(alignment: Alignment.centerLeft, child: child));
+    return Expanded(
+        flex: flex,
+        child: Align(alignment: Alignment.centerLeft, child: child));
   }
 
   @override
@@ -1370,7 +1499,8 @@ class _TableHeader extends SliverPersistentHeaderDelegate {
               width: 48,
               child: InkWell(
                 onTap: () => onSort(_Sort.duration),
-                child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                child:
+                    Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                   const Icon(Icons.schedule,
                       size: 16, color: AppColors.textSecondary),
                   if (sort == _Sort.duration)

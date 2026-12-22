@@ -25,11 +25,14 @@ class RemoteCover extends StatelessWidget {
         child: u == null || u.isEmpty
             ? Container(
                 color: const Color(0xFF282828),
-                child: const Icon(Icons.music_note, color: AppColors.textSecondary))
+                child: const Icon(Icons.music_note,
+                    color: AppColors.textSecondary))
             : NetImage(sized(u, size),
                 fit: BoxFit.cover,
                 cacheWidth: (size * 3).round(),
-                headers: ss.url.isNotEmpty && u.startsWith(ss.url) ? ss.headers : null),
+                headers: ss.url.isNotEmpty && u.startsWith(ss.url)
+                    ? ss.headers
+                    : null),
       ),
     );
   }
@@ -38,7 +41,11 @@ class RemoteCover extends StatelessWidget {
 /// Deezer serve a capa em vários tamanhos: pede uma perto da exibida.
 String sized(String url, double size) {
   if (!url.contains('dzcdn.net')) return url;
-  final px = size <= 64 ? 250 : size <= 200 ? 500 : 1000;
+  final px = size <= 64
+      ? 250
+      : size <= 200
+          ? 500
+          : 1000;
   return url.replaceFirst(RegExp(r'/\d+x\d+-'), '/${px}x$px-');
 }
 
@@ -55,8 +62,12 @@ class RemoteTrackTile extends StatelessWidget {
   /// Estado vindo de outro lugar (ex.: playlist monitorada: o próprio
   /// SoulSync está trazendo). Substitui o botão de baixar.
   final String? note;
+
+  /// Com [note]: botão para pôr na playlist uma faixa que já está no
+  /// servidor (no lugar do ícone de sincronização).
+  final VoidCallback? onAdd;
   const RemoteTrackTile(this.track,
-      {super.key, this.leadingIndex, this.pending, this.note});
+      {super.key, this.leadingIndex, this.pending, this.note, this.onAdd});
 
   @override
   Widget build(BuildContext context) {
@@ -81,26 +92,36 @@ class RemoteTrackTile extends StatelessWidget {
               Opacity(opacity: 0.55, child: RemoteCover(track.image, size: 48)),
               const SizedBox(width: 12),
               Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(track.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 16, color: AppColors.textSecondary)),
-                  Text(sub,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 13,
-                          color: d?.state == ServerDlState.failed
-                              ? Colors.redAccent
-                              : AppColors.textSecondary)),
-                ]),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(track.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 16, color: AppColors.textSecondary)),
+                      Text(sub,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 13,
+                              color: d?.state == ServerDlState.failed
+                                  ? Colors.redAccent
+                                  : AppColors.textSecondary)),
+                    ]),
               ),
-              if (note != null)
+              if (note != null && onAdd != null)
+                IconButton(
+                  tooltip: 'Adicionar à playlist',
+                  icon: const Icon(Icons.playlist_add,
+                      color: AppColors.textSecondary),
+                  onPressed: onAdd,
+                )
+              else if (note != null)
                 const Padding(
                   padding: EdgeInsets.all(12),
-                  child: Icon(Icons.sync, size: 20, color: AppColors.textSecondary),
+                  child: Icon(Icons.sync,
+                      size: 20, color: AppColors.textSecondary),
                 )
               else if (active)
                 const Padding(
@@ -132,7 +153,8 @@ class RemoteTrackTile extends StatelessWidget {
                         },
                 ),
               IconButton(
-                icon: const Icon(Icons.more_vert, color: AppColors.textSecondary),
+                icon:
+                    const Icon(Icons.more_vert, color: AppColors.textSecondary),
                 onPressed: () => _menu(context),
               ),
             ]),
